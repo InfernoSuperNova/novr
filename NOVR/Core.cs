@@ -27,6 +27,7 @@ public class Core : MonoBehaviour
     private Aircraft _oldAircraft;
 
     public static string CurrentAircraftId { get; private set; }
+    private static bool _cockpitCalibrated;
 
     public static void Create()
     {
@@ -137,7 +138,14 @@ if (NOVRPlugin.LogSource != null)
                 ModConfiguration.Instance.CockpitHeadForwardOffset.Value = f;
                 ModConfiguration.Instance.CockpitHeadRightOffset.Value = r;
             }
-            NOVRHeadsetData.CalibrateTranslation();
+
+            // Centre on the first aircraft only. Re-capturing on every respawn picks up wherever the
+            // head happens to be (usually leaning towards the Spawn button); F9 still recenters manually.
+            if (_aircraft != null && !_cockpitCalibrated)
+            {
+                NOVRHeadsetData.CalibrateTranslation();
+                _cockpitCalibrated = true;
+            }
         }
         CameraStateManager.enableMouseLook = false;
     }

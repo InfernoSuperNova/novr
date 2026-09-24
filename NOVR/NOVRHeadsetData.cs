@@ -10,7 +10,20 @@ public class NOVRHeadsetData : NOVRBehaviour
     public static Vector3 TranslationAnchor { get; private set; }
     public static Vector3 Translation { get; private set; }
     public static Vector3 TranslationCalibrationOffset { get; private set; }
-    public static Vector3 TranslationError => Translation - TranslationCalibrationOffset - TranslationAnchor;
+    public static Vector3 TranslationError => Translation - TranslationCalibrationOffset - CockpitOffset - TranslationAnchor;
+
+    // True once the head position has been captured, either automatically or by a manual recenter.
+    // Automatic calibration only happens while this is false, so the view is never re-centred behind
+    // the player's back (e.g. on respawn, while they're leaning over to click Spawn).
+    public static bool IsCalibrated { get; private set; }
+
+    // Applied live rather than baked into the calibration, so per-aircraft offsets can change on
+    // respawn without re-capturing the head position.
+    private static Vector3 CockpitOffset =>
+        ModConfiguration.Instance == null
+            ? Vector3.zero
+            : Vector3.forward * ModConfiguration.Instance.CockpitHeadForwardOffset.Value
+              + Vector3.right * ModConfiguration.Instance.CockpitHeadRightOffset.Value;
 
     public static Quaternion Rotation { get; private set; }
     public static Quaternion RotationCalibrationOffset { get; private set; } = Quaternion.identity;
@@ -29,8 +42,14 @@ public class NOVRHeadsetData : NOVRBehaviour
             (calibrationAxes & CalibrationAxes.X) != 0 ? currentError.x : ov ? TranslationCalibrationOffset.x : 0,
             (calibrationAxes & CalibrationAxes.Y) != 0 ? currentError.y : ov ? TranslationCalibrationOffset.y : 0,
             (calibrationAxes & CalibrationAxes.Z) != 0 ? currentError.z : ov ? TranslationCalibrationOffset.z : 0
-        ) + Vector3.forward * ModConfiguration.Instance.CockpitHeadForwardOffset.Value
-          + Vector3.right * ModConfiguration.Instance.CockpitHeadRightOffset.Value;
+        );
+        IsCalibrated = true;
+    }
+
+    public static void CalibrateTranslationIfNeeded()
+    {
+        if (IsCalibrated) return;
+        CalibrateTranslation();
     }
 
     public static void CalibrateRotation(CalibrationAxes calibrationAxes = CalibrationAxes.Yaw, bool overrideExistingInNonCalibratedAxes = false)
@@ -96,7 +115,7 @@ public class NOVRHeadsetData : NOVRBehaviour
 
     private void UpdateTransform()
     {
-        Translation = TranslationAnchor + TranslationCalibrationOffset + GetHeadPosition();
+        Translation = TranslationAnchor + TranslationCalibrationOffset + CockpitOffset + GetHeadPosition();
         Rotation = RotationCalibrationOffset * GetHeadRotation();
     }
 
