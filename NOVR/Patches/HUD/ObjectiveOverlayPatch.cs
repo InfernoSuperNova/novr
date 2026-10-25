@@ -17,6 +17,28 @@ internal static class ObjectiveOverlayPatch
     private static readonly FieldInfo HiddenField = AccessTools.Field(typeof(ObjectiveOverlay), "hidden");
     private static readonly FieldInfo OverlaysField = AccessTools.Field(typeof(ObjectiveOverlayManager), "overlays");
 
+    // Move the dot and ring to the layer the arrow uses, this stops the marker from being misaligned and skewing when off center of the HUD.
+    private static void PlaceDotAndRing(Image pointer, Image dot, Image ring, Vector3 hudPosition, float ringScale, Camera hudCamera, Aircraft? aircraft)
+    {
+        var iconLayer = pointer.transform.parent;
+        if (iconLayer != null)
+        {
+            if (dot.transform.parent != iconLayer) dot.transform.SetParent(iconLayer, false);
+            if (ring.transform.parent != iconLayer) ring.transform.SetParent(iconLayer, false);
+        }
+
+        // Keep the ring aligned with world up to stop it from rolling with the head.
+        var up = aircraft != null ? aircraft.transform.InverseTransformDirection(Vector3.up) : hudCamera.transform.up;
+        var towardMarker = hudPosition - hudCamera.transform.position;
+        var rotation = towardMarker.sqrMagnitude > 1e-6f
+            ? Quaternion.LookRotation(towardMarker, up)
+            : Quaternion.identity;
+
+        dot.transform.SetPositionAndRotation(hudPosition, rotation);
+        ring.transform.SetPositionAndRotation(hudPosition, rotation);
+        ring.transform.localScale = Vector3.one * ringScale;
+    }
+
     [PatchPrefix(typeof(ObjectiveOverlay), nameof(ObjectiveOverlay.UpdateOverlay))]
     private static bool UpdateOverlay(ObjectiveOverlay __instance, MissionPosition.PositionResult result)
     {
@@ -76,11 +98,10 @@ internal static class ObjectiveOverlayPatch
 
         var range = result.Range.GetValueOrDefault();
         var invDistance = 1f / (result.Distance != 0f ? result.Distance : 0.01f);
-        sizeIndicator.transform.localScale = Vector3.one * (35f * range * invDistance);
         var sizeRangeFactor = range * 20f * invDistance - 0.5f;
-        sizeIndicator.transform.rotation = hudRotation;
         sizeIndicator.color = sizeIndicator.color.WithAlpha(Mathf.Clamp01(sizeRangeFactor));
-        sizeIndicator.transform.position = objectivePointer.transform.position;
+        var playerAircraft = SceneSingleton<CombatHUD>.i != null ? SceneSingleton<CombatHUD>.i.aircraft : null;
+        PlaceDotAndRing(objectivePointer, objectiveDot, sizeIndicator, hudPosition, 35f * range * invDistance, cockpitHudCamera, playerAircraft);
 
         var label = result.Objective?.SavedObjective.DisplayName ?? "Waypoint";
         objectiveInfo.text = $"{label} {UnitConverter.DistanceReading(result.Distance)}";
