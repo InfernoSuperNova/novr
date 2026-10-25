@@ -62,7 +62,7 @@ internal static class AirbaseOverlayPatch
             if (!taxiingToRunway || reachedRunway || !runwayUsage.HasValue)
                 return;
 
-            markerWorldPosition = runwayUsage.Value.GetEnd().position;
+            markerWorldPosition = runwayUsage.Value.GetStart().position;
         }
 
         if (VrHudProjectionHelper.PinToScreenEdge(markerWorldPosition, out var markerHudPosition))
