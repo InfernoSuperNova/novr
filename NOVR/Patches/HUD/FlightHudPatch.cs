@@ -10,7 +10,6 @@ internal static class FlightHudPatch
     private const float HudDistance = 1000.0f;
     private const float VelocityVectorProjectionDistance = 1000.0f;
     private static readonly FieldInfo CockpitTransformField = AccessTools.Field(typeof(global::FlightHud), "cockpitTransform");
-    private static readonly FieldInfo CockpitRbField = AccessTools.Field(typeof(global::FlightHud), "cockpitRB");
 
     
     [PatchPostfix(typeof(FlightHud), "Update")]
@@ -21,11 +20,11 @@ internal static class FlightHudPatch
             return;
 
         var cockpitTransform = (Transform)CockpitTransformField.GetValue(__instance);
-        var cockpitRb = (Rigidbody)CockpitRbField.GetValue(__instance);
+        var cockpitRb = __instance.CurrentAircraft?.cockpit?.rb;
         if (cockpitTransform == null || cockpitRb == null)
             return;
 
-        var velocity = cockpitRb.velocity;
+        var velocity = cockpitRb.linearVelocity;
         velocityVector.gameObject.SetActive(velocity.magnitude > 10.0f);
         if (!velocityVector.gameObject.activeSelf)
             return;
