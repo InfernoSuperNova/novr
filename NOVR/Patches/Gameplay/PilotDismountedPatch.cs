@@ -12,7 +12,7 @@ internal static class PilotDismountedPatch
     {
         if (!UnitRegistry.TryGetUnit<Aircraft>(__instance.parentUnit, out var unit)) return;
         if (unit != SceneSingleton<CameraStateManager>.i.followingUnit ||
-            __instance.pilotNumber != (byte)0) return;
+            !__instance.pilotNumber.IsPrimary) return;
         __instance.StartCoroutine(ApplyCameraPivot(__instance));
     }
     
