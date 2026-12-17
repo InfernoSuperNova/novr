@@ -262,8 +262,8 @@ internal static class XrStartupDiagnostics
 
         DisplaySubsystems.Clear();
         InputSubsystems.Clear();
-        SubsystemManager.GetInstances(DisplaySubsystems);
-        SubsystemManager.GetInstances(InputSubsystems);
+        SubsystemManager.GetSubsystems(DisplaySubsystems);
+        SubsystemManager.GetSubsystems(InputSubsystems);
 
         builder.AppendLine($"[NOVR]   All display subsystems ({DisplaySubsystems.Count}):");
         foreach (var subsystem in DisplaySubsystems)
