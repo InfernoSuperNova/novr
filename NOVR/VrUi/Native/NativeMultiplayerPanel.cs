@@ -711,12 +711,13 @@ public class NativeMultiplayerPanel : MonoBehaviour
         try
         {
             MissionGroup.Init();
-            var entries = MissionSaveLoad.QuickLoadMany(MissionGroup.All.GetMissions());
-            foreach (var entry in entries)
+            foreach (var missionKey in MissionGroup.All.GetMissions())
             {
-                if (!HasTag(entry.mission, MissionTag.Multiplayer)) continue;
+                if (!MissionSaveLoad.QuickLoadOne(missionKey, out var mission, out _)) continue;
+                MissionTag.AddAutoTags(mission);
+                if (!HasTag(mission, MissionTag.Multiplayer)) continue;
 
-                _hostMissions.Add(new HostMissionEntry(entry.key, entry.mission));
+                _hostMissions.Add(new HostMissionEntry(missionKey, mission));
             }
         }
         catch (Exception exception)
@@ -991,8 +992,9 @@ public class NativeMultiplayerPanel : MonoBehaviour
         var mapLoaders = Resources.FindObjectsOfTypeAll<MapLoader>();
         for (var index = 0; index < mapLoaders.Length; index++)
         {
-            if (mapLoaders[index] != null && mapLoaders[index].TryGetMapName(mapKey, out mapName))
+            if (mapLoaders[index] != null && mapLoaders[index].TryResolveKey(mapKey, out var details) && details != null)
             {
+                mapName = details.MapName;
                 return true;
             }
         }

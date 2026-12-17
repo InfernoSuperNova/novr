@@ -9,6 +9,9 @@ internal static class MissionSelectListItemPatch
     {
         __instance.transform.localPosition = __instance.transform.localPosition with { z = 0 };
         var text = __instance.transform.Find("Text (TMP)");
-        text.localPosition = text.localPosition with { z = 0 };
+        if (text != null)
+        {
+            text.localPosition = text.localPosition with { z = 0 };
+        }
     }
 }
