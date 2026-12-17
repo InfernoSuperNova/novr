@@ -4,6 +4,7 @@ using Il2CppInterop.Runtime.InteropTypes.Arrays;
 #endif
 using System.Collections.Generic;
 using NOVR.GameplayPatches;
+using NuclearOption.Effects.VolumetricClouds;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
@@ -107,6 +108,7 @@ public class VrCameraManager: MonoBehaviour
         ReparentTrackedChildren(rootCamera.transform, trackedCameraObject.transform);
 
         trackedCameraObject.AddComponent<VrCamera>();
+        EnsureVolumetricCloudCamera(rootCamera, trackedCamera);
 
         IgnoredCameras.Add(rootCamera);
         IgnoredCameras.Add(trackedCamera);
@@ -141,10 +143,21 @@ public class VrCameraManager: MonoBehaviour
             trackedCamera.gameObject.AddComponent<VrCamera>();
         }
 
+        EnsureVolumetricCloudCamera(rootCamera, trackedCamera);
+
         IgnoredCameras.Add(rootCamera);
         IgnoredCameras.Add(trackedCamera);
 
         DetailRendererVrCameraFix.BindToTrackedCamera(trackedCamera);
+    }
+
+    private static void EnsureVolumetricCloudCamera(Camera rootCamera, Camera trackedCamera)
+    {
+        if (rootCamera.TryGetComponent<VolumetricCloudCamera>(out _) &&
+            !trackedCamera.TryGetComponent<VolumetricCloudCamera>(out _))
+        {
+            trackedCamera.gameObject.AddComponent<VolumetricCloudCamera>();
+        }
     }
 
     private void HandleChildCameras(Camera parentCamera)
