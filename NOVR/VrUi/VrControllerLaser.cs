@@ -39,7 +39,6 @@ namespace NOVR.VrUi
             _lineRenderer.enabled = false;
         }
 
-        private int _lastLaserLogFrame;
         private float _nextSpaceDebugTime;
         private int _updateCounter;
 
@@ -102,10 +101,9 @@ namespace NOVR.VrUi
             _lineRenderer.SetPosition(0, controllerPos);
             _lineRenderer.SetPosition(1, cursorPos);
 
-            if (verbose && _lastLaserLogFrame != Time.frameCount)
+            if (!wasEnabled && verbose)
             {
                 Debug.Log($"[VrControllerLaser] Laser enabled instance={_instanceId}: ctrlPos={controllerPos:F3} cursorPos={cursorPos:F3} dist={distance:F3} gotHand={gotHand}");
-                _lastLaserLogFrame = Time.frameCount;
             }
 
             // Space-frame debug: log controller pose + head/camera pose once per second
