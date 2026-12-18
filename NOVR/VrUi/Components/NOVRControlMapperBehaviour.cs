@@ -16,6 +16,7 @@ public class NOVRControlMapperBehaviour : UIRenderedCanvasBehavior
 
     private readonly Dictionary<Material, Material> _orderedTextMaterials = new();
     private int _adoptedHierarchyCount = -1;
+    private Canvas? _hiddenMaximizedMapCanvas;
 
     public override void Awake()
     {
@@ -28,6 +29,13 @@ public class NOVRControlMapperBehaviour : UIRenderedCanvasBehavior
         StripConflictingPositionZero();
         base.OnEnable();
         ApplyCanvasPose();
+        HideMaximizedMapCanvasIfActive();
+    }
+
+    public override void OnDisable()
+    {
+        RestoreMaximizedMapCanvas();
+        base.OnDisable();
     }
 
     private void Update()
@@ -83,8 +91,29 @@ public class NOVRControlMapperBehaviour : UIRenderedCanvasBehavior
         }
     }
 
+    private void HideMaximizedMapCanvasIfActive()
+    {
+        var map = SceneSingleton<global::DynamicMap>.i;
+        var mapCanvas = map != null ? map.maximizedMapCanvas : null;
+        if (mapCanvas != null && mapCanvas.enabled)
+        {
+            mapCanvas.enabled = false;
+            _hiddenMaximizedMapCanvas = mapCanvas;
+        }
+    }
+
+    private void RestoreMaximizedMapCanvas()
+    {
+        if (_hiddenMaximizedMapCanvas != null)
+        {
+            _hiddenMaximizedMapCanvas.enabled = true;
+            _hiddenMaximizedMapCanvas = null;
+        }
+    }
+
     private void OnDestroy()
     {
+        RestoreMaximizedMapCanvas();
         foreach (var material in _orderedTextMaterials.Values)
         {
             if (material != null) Destroy(material);

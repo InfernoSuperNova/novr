@@ -20,6 +20,18 @@ internal static class SettingsMenuPatch
     [PatchPostfix(typeof(SettingsMenu), nameof(SettingsMenu.OpenMenu))]
     private static void OpenMenu(SettingsMenu __instance) => Adopt(__instance);
 
+    [PatchPostfix(typeof(SettingsMenu), nameof(SettingsMenu.CloseSettingsMenu))]
+    private static void CloseSettingsMenu()
+    {
+        CloseControlMapperIfOpen();
+    }
+
+    private static void CloseControlMapperIfOpen()
+    {
+        if (GameManager.controlMapper != null && GameManager.controlMapper.isOpen)
+            GameManager.controlMapper.Close(true);
+    }
+
     private static bool Adopt(SettingsMenu menu)
     {
         if (menu == null || !IsUnderVrCanvas(menu.transform.parent))
@@ -85,8 +97,14 @@ internal static class SettingsMenuPatch
             Adopt(GetComponent<SettingsMenu>());
         }
 
+        private void OnDisable()
+        {
+            CloseControlMapperIfOpen();
+        }
+
         private void OnDestroy()
         {
+            CloseControlMapperIfOpen();
             foreach (var (group, alpha, blocksRaycasts) in _hidden)
             {
                 if (group == null) continue;
