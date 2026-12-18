@@ -24,6 +24,26 @@ internal static class OpenXrControllerProfileBootstrap
             "UnityEngine.XR.OpenXR.Features.Interactions.HTCViveControllerProfile, Unity.XR.OpenXR",
             "HTC Vive Controller Profile"),
         new(
+            "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile, Unity.XR.OpenXR",
+            "Oculus Touch Controller Profile"),
+        new(
+            "UnityEngine.XR.OpenXR.Features.Interactions.MetaQuestTouchPlusControllerProfile, Unity.XR.OpenXR",
+            "Meta Quest Touch Plus Controller Profile",
+            "XR_META_touch_controller_plus"),
+        new(
+            "UnityEngine.XR.OpenXR.Features.Interactions.MetaQuestTouchProControllerProfile, Unity.XR.OpenXR",
+            "Meta Quest Touch Pro Controller Profile",
+            "XR_FB_touch_controller_pro"),
+        // Registered so runtimes with hand tracking (e.g. Virtual Desktop) bind
+        // hands to the hand-interaction profile instead of emulating Touch
+        // controllers, which the game could not tell apart from real ones. The
+        // resulting HandInteraction devices are then disabled by
+        // VrControllerInput so bare hands never drive game input.
+        new(
+            "UnityEngine.XR.OpenXR.Features.Interactions.HandInteractionProfile, Unity.XR.OpenXR",
+            "Hand Interaction Profile",
+            "XR_EXT_hand_interaction"),
+        new(
             "UnityEngine.XR.OpenXR.Features.Interactions.KHRSimpleControllerProfile, Unity.XR.OpenXR",
             "Khronos Simple Controller Profile")
     };
@@ -77,7 +97,7 @@ internal static class OpenXrControllerProfileBootstrap
             InputSystem.RegisterLayout<HapticControl>("Haptic");
             Debug.Log("[NOVR] Registered OpenXR InputSystem support layout 'Haptic'.");
 
-            InputSystem.RegisterLayout<PoseControl>("Pose");
+            InputSystem.RegisterLayout<UnityEngine.InputSystem.XR.PoseControl>("Pose");
             Debug.Log("[NOVR] Registered OpenXR InputSystem support layout 'Pose'.");
         }
         catch (Exception exception)
@@ -118,7 +138,11 @@ internal static class OpenXrControllerProfileBootstrap
         }
 
         ApplyFeatureMetadata(feature, profile);
-        feature.enabled = true;
+        // Write the backing field directly: the public setter throws
+        // "OpenXRFeature.enabled cannot be changed while OpenXR is running"
+        // when invoked from the RequestOpenXRFeatures prefix during loader init,
+        // which would leave the injected profile disabled and bind no controllers.
+        SetFeatureField(feature, "m_enabled", true);
         return true;
     }
 
@@ -128,7 +152,7 @@ internal static class OpenXrControllerProfileBootstrap
         SetFeatureField(feature, "version", "0.0.1");
         SetFeatureField(feature, "company", "Unity");
         SetFeatureField(feature, "featureIdInternal", ReadFeatureId(feature.GetType()));
-        SetFeatureField(feature, "openxrExtensionStrings", "");
+        SetFeatureField(feature, "openxrExtensionStrings", profile.ExtensionStrings);
         SetFeatureField(feature, "targetOpenXRApiVersion", "");
         SetFeatureField(feature, "required", false);
         SetFeatureField(feature, "priority", 0);
@@ -169,11 +193,13 @@ internal static class OpenXrControllerProfileBootstrap
     {
         public readonly string TypeName;
         public readonly string UiName;
+        public readonly string ExtensionStrings;
 
-        public ProfileSpec(string typeName, string uiName)
+        public ProfileSpec(string typeName, string uiName, string extensionStrings = "")
         {
             TypeName = typeName;
             UiName = uiName;
+            ExtensionStrings = extensionStrings;
         }
     }
 }
