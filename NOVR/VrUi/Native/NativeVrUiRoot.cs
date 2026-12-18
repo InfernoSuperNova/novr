@@ -1,3 +1,4 @@
+using NOVR.Patches.UI;
 using NOVR.VrUi.SpecialBehavior;
 using System.Collections.Generic;
 using NuclearOption.Networking;
@@ -133,25 +134,26 @@ public class NativeVrUiRoot : NOVRBehaviour
 
         var mainCanvasActive = _mainCanvas != null && _mainCanvas.activeInHierarchy;
         var controlMapperOpen = IsControlMapperOpen();
+        var stockOverlayOpen = controlMapperOpen || CustomizeMissionMenuPatch.IsOpen;
         var topLevelMainMenuAvailable = _actions.IsTopLevelMainMenuAvailable;
         var waitingForSinglePlayerMissionPicker = _singlePlayerMissionPickerRequested &&
                                                   Time.unscaledTime - _singlePlayerMissionPickerRequestTime < RequestedMenuTransitionSeconds;
         var waitingForMultiplayer = _multiplayerRequested &&
                                     Time.unscaledTime - _multiplayerRequestTime < RequestedMenuTransitionSeconds;
         var shouldShowSinglePlayerMissionPicker = _singlePlayerMissionPickerRequested &&
-                                                  !controlMapperOpen &&
+                                                  !stockOverlayOpen &&
                                                   mainCanvasActive &&
                                                   (waitingForSinglePlayerMissionPicker ||
                                                    !topLevelMainMenuAvailable ||
                                                    IsMissionPickerAvailable());
         var shouldShowMultiplayer = _multiplayerRequested &&
-                                    !controlMapperOpen &&
+                                    !stockOverlayOpen &&
                                     mainCanvasActive &&
                                     (waitingForMultiplayer ||
                                      !topLevelMainMenuAvailable ||
                                      IsMultiplayerMenuAvailable());
         var shouldShowSettings = _settingsRequested &&
-                                 !controlMapperOpen &&
+                                 !stockOverlayOpen &&
                                  mainCanvasActive &&
                                  IsSettingsMenuAvailable();
         var waitingForSettingsMenu = _settingsRequested &&
@@ -160,17 +162,17 @@ public class NativeVrUiRoot : NOVRBehaviour
         var waitingForWorkshop = _workshopRequested &&
                                  Time.unscaledTime - _workshopRequestTime < RequestedMenuTransitionSeconds;
         var shouldShowWorkshop = _workshopRequested &&
-                                 !controlMapperOpen &&
+                                 !stockOverlayOpen &&
                                  mainCanvasActive &&
                                  (waitingForWorkshop ||
                                   !topLevelMainMenuAvailable ||
                                   IsWorkshopMenuAvailable());
         var shouldShowVrUiSettings = _vrUiSettingsOpen &&
-                                     !controlMapperOpen &&
+                                     !stockOverlayOpen &&
                                      mainCanvasActive &&
                                      topLevelMainMenuAvailable;
         var shouldShowMainMenu = mainCanvasActive &&
-                                 !controlMapperOpen &&
+                                 !stockOverlayOpen &&
                                  topLevelMainMenuAvailable &&
                                  !shouldShowSinglePlayerMissionPicker &&
                                  !shouldShowMultiplayer &&
@@ -196,7 +198,7 @@ public class NativeVrUiRoot : NOVRBehaviour
         _vrUiSettingsPanel?.SetVisible(shouldShowVrUiSettings);
 
         var shouldShowNativeUi = shouldShowMainMenu || shouldShowSinglePlayerMissionPicker || shouldShowMultiplayer || shouldShowSettings || shouldShowWorkshop || shouldShowVrUiSettings;
-        var shouldKeepEnvironmentForMenuTransition = !controlMapperOpen &&
+        var shouldKeepEnvironmentForMenuTransition = !stockOverlayOpen &&
                                                      (waitingForSinglePlayerMissionPicker ||
                                                       waitingForMultiplayer ||
                                                       waitingForSettingsMenu ||

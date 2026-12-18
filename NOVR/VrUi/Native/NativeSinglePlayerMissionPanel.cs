@@ -46,6 +46,7 @@ public class NativeSinglePlayerMissionPanel : MonoBehaviour
     private MissionGroupFilter _activeGroupFilter = MissionGroupFilter.All;
     private int _activeTagFilterIndex;
     private bool _loaded;
+    private MissionKey? _customizedMissionKey;
 
     public void Initialize(NativeGameActionAdapter actions, RectTransform root, Action missionLaunchStarted)
     {
@@ -281,7 +282,11 @@ public class NativeSinglePlayerMissionPanel : MonoBehaviour
         if (_descriptionText != null) _descriptionText.text = mission.Mission.missionSettings.description ?? "";
         if (_startButton != null) _startButton.interactable = true;
         if (_customizeButton != null) _customizeButton.interactable = true;
-        _actions?.TrySelectOriginalMission(mission.Key);
+        if (!_customizedMissionKey.HasValue || !_customizedMissionKey.Value.Equals(mission.Key))
+        {
+            _customizedMissionKey = null;
+            _actions?.TrySelectOriginalMission(mission.Key);
+        }
         RefreshList();
     }
 
@@ -325,6 +330,7 @@ public class NativeSinglePlayerMissionPanel : MonoBehaviour
 
     private void BackToMainMenu()
     {
+        _customizedMissionKey = null;
         _actions?.TryInvokeCurrentMenuButton("Back", "< BACK", "BACK", "MenuExit_Button");
     }
 
@@ -337,8 +343,19 @@ public class NativeSinglePlayerMissionPanel : MonoBehaviour
     {
         if (_selectedIndex < 0 || _selectedIndex >= _filteredMissions.Count) return;
 
-        _actions?.TrySelectOriginalMission(_filteredMissions[_selectedIndex].Key);
-        _actions?.TryInvokeCurrentMenuButton("Customize Mission", "Customize Mission", "CUSTOMIZE MISSION");
+        var missionKey = _filteredMissions[_selectedIndex].Key;
+        var alreadyCustomized = _customizedMissionKey.HasValue &&
+                                _customizedMissionKey.Value.Equals(missionKey) &&
+                                _actions?.TryGetSelectedOriginalMission(out _) == true;
+        if (!alreadyCustomized)
+        {
+            _actions?.TrySelectOriginalMission(missionKey);
+        }
+
+        if (_actions?.TryOpenCustomizeMissionMenu() == true)
+        {
+            _customizedMissionKey = missionKey;
+        }
     }
 
     private void StartSelectedMission()
@@ -346,13 +363,22 @@ public class NativeSinglePlayerMissionPanel : MonoBehaviour
         if (_selectedIndex < 0 || _selectedIndex >= _filteredMissions.Count) return;
 
         var missionKey = _filteredMissions[_selectedIndex].Key;
-        if (!missionKey.TryLoad(out var mission, out var error))
+        Mission? mission = null;
+        if (_customizedMissionKey.HasValue &&
+            _customizedMissionKey.Value.Equals(missionKey) &&
+            _actions?.TryGetSelectedOriginalMission(out var customizedMission) == true &&
+            customizedMission != null)
+        {
+            mission = customizedMission;
+        }
+        else if (!missionKey.TryLoad(out mission, out var error))
         {
             if (_descriptionText != null) _descriptionText.text = error;
             Debug.LogWarning($"[NOVR] Native single player failed to load mission '{missionKey}': {error}");
             return;
         }
 
+        _customizedMissionKey = null;
         MissionManager.SetMission(mission, checkIfSame: false);
         _missionLaunchStarted?.Invoke();
         NetworkManagerNuclearOption.i.StartHost(new HostOptions(SocketType.Offline, GameState.SinglePlayer, mission.MapKey));

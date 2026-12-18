@@ -203,6 +203,64 @@ public class NativeGameActionAdapter
         return false;
     }
 
+    public bool TryGetSelectedOriginalMission(out Mission? mission)
+    {
+        mission = null;
+        if (_originalMainCanvas == null)
+            return false;
+
+        var pickers = _originalMainCanvas.GetComponentsInChildren<global::MissionPicker>(true);
+        for (var index = 0; index < pickers.Length; index++)
+        {
+            var picker = pickers[index];
+            if (!picker.gameObject.activeInHierarchy || picker.Mission == null) continue;
+
+            mission = picker.Mission;
+            return true;
+        }
+
+        return false;
+    }
+
+    public bool TryOpenCustomizeMissionMenu()
+    {
+        if (_originalMainCanvas == null)
+        {
+            Debug.LogWarning("[NOVR] Native UI customize mission ignored because the original MainCanvas is not available.");
+            return false;
+        }
+
+        var customizeMenus = _originalMainCanvas.GetComponentsInChildren<global::CustomizeMissionMenu>(true);
+        for (var index = 0; index < customizeMenus.Length; index++)
+        {
+            var menu = customizeMenus[index];
+            if (!menu.gameObject.activeInHierarchy) continue;
+
+            var openButton = GetPrivateField<Button>(menu, "openButton");
+            if (openButton != null && openButton.gameObject.activeInHierarchy)
+            {
+                if (!openButton.interactable)
+                    return false;
+
+                openButton.onClick.Invoke();
+                return true;
+            }
+
+            var picker = GetPrivateField<global::MissionPicker>(menu, "missionsPicker");
+            if (picker == null || picker.Mission == null)
+                return false;
+
+            var openMethod = typeof(global::CustomizeMissionMenu).GetMethod("OpenCustomizeMenu", PrivateInstanceFlags);
+            if (openMethod != null)
+            {
+                openMethod.Invoke(menu, null);
+                return true;
+            }
+        }
+
+        return TryInvokeCurrentMenuButton("Customize Mission", "Customize Mission", "CUSTOMIZE MISSION");
+    }
+
     public bool TryGetActiveLobbyList(out LobbyList? lobbyList)
     {
         lobbyList = null;
