@@ -112,7 +112,12 @@ public class VrUiCursor: NOVRBehaviour
     private PointerEventData? _pointerEventData;
     private GameObject? _hovered;
     private GameObject? _pointerPress;
+    private GameObject? _pointerDrag;
+    private bool _dragging;
+    private Vector2 _lastDragPosition;
     private bool _wasLeftDown;
+    private readonly List<RaycastResult> _raycastResults = new();
+    private readonly List<GraphicRaycaster> _raycasterBuffer = new();
 
     // Standard UI input module references — disabled normally, re-enabled when the
     // original game's control mapper (non-VR screen) is open so mouse clicks work.
@@ -357,9 +362,6 @@ public class VrUiCursor: NOVRBehaviour
 
         if (_activeCanvas == null || !_hasActiveCanvas) return;
 
-        var raycaster = _activeCanvas.GetComponent<GraphicRaycaster>();
-        if (raycaster == null) return;
-
         var ped = _pointerEventData;
         if (ped == null)
         {
@@ -371,15 +373,36 @@ public class VrUiCursor: NOVRBehaviour
         ped.delta = Vector2.zero;
         ped.button = PointerEventData.InputButton.Left;
 
-        var results = new List<RaycastResult>();
-        raycaster.Raycast(ped, results);
+        // Raycast every active raycaster under the root canvas, highest sortingOrder first:
+        // runtime-spawned nested canvases (e.g. TMP_Dropdown lists at order 30000) carry their
+        // own GraphicRaycaster that the parent canvas's raycaster cannot see.
+        _raycastResults.Clear();
+        _raycasterBuffer.Clear();
+        _activeCanvas.rootCanvas.GetComponentsInChildren(false, _raycasterBuffer);
+        _raycasterBuffer.Sort(static (a, b) =>
+        {
+            var canvasA = a.GetComponent<Canvas>();
+            var canvasB = b.GetComponent<Canvas>();
+            var orderA = canvasA != null ? canvasA.sortingOrder : 0;
+            var orderB = canvasB != null ? canvasB.sortingOrder : 0;
+            return orderB.CompareTo(orderA);
+        });
+        for (var i = 0; i < _raycasterBuffer.Count; i++)
+        {
+            var raycaster = _raycasterBuffer[i];
+            if (raycaster == null || !raycaster.isActiveAndEnabled) continue;
+
+            raycaster.Raycast(ped, _raycastResults);
+            if (_raycastResults.Count > 0)
+                break;
+        }
 
         // Get the event root (the ancestor that has Selectable or IPointerClickHandler)
         GameObject? current = null;
-        if (results.Count > 0)
+        if (_raycastResults.Count > 0)
         {
-            current = GetEventRoot(results[0].gameObject);
-            ped.pointerCurrentRaycast = results[0];
+            current = GetEventRoot(_raycastResults[0].gameObject);
+            ped.pointerCurrentRaycast = _raycastResults[0];
         }
 
         // Hover enter / exit — use hierarchy-walking version
@@ -406,7 +429,7 @@ public class VrUiCursor: NOVRBehaviour
                 _cursorOverInteractive = true;
         }
 
-        // Click handling
+        // Click & drag handling
         if (isLeftDown)
         {
             if (!_wasLeftDown)
@@ -414,23 +437,49 @@ public class VrUiCursor: NOVRBehaviour
                 _pointerPress = current;
                 ped.pressPosition = screenPoint;
                 ped.pointerPress = current;
+                // Sliders and scrollbars convert pointer position through pointerPressRaycast's
+                // camera. Left unset, they treat our world-space canvas as a screen overlay and
+                // clamp to maximum on every click.
+                ped.pointerPressRaycast = _raycastResults.Count > 0 ? _raycastResults[0] : default;
+                ped.rawPointerPress = _raycastResults.Count > 0 ? _raycastResults[0].gameObject : null;
                 ped.clickTime = Time.unscaledTime;
                 ped.clickCount = 1;
                 if (current != null)
                 {
                     ExecuteEvents.ExecuteHierarchy(current, ped, ExecuteEvents.pointerDownHandler);
+                    BeginPotentialDrag(current, ped, screenPoint);
                 }
             }
-            else
+            else if (_pointerDrag != null)
             {
-                if (_pointerPress != null && _pointerPress == current)
+                if (screenPoint != _lastDragPosition)
                 {
-                    ExecuteEvents.ExecuteHierarchy(_pointerPress, ped, ExecuteEvents.dragHandler);
+                    if (!_dragging)
+                    {
+                        _dragging = true;
+                        ped.dragging = true;
+                        ExecuteEvents.Execute(_pointerDrag, ped, ExecuteEvents.beginDragHandler);
+                    }
+                    ExecuteEvents.Execute(_pointerDrag, ped, ExecuteEvents.dragHandler);
+                    _lastDragPosition = screenPoint;
                 }
+            }
+            else if (_pointerPress != null && _pointerPress == current)
+            {
+                ExecuteEvents.ExecuteHierarchy(_pointerPress, ped, ExecuteEvents.dragHandler);
             }
         }
         else if (_wasLeftDown)
         {
+            if (_pointerDrag != null && _dragging)
+            {
+                ExecuteEvents.Execute(_pointerDrag, ped, ExecuteEvents.endDragHandler);
+            }
+            _pointerDrag = null;
+            _dragging = false;
+            ped.pointerDrag = null;
+            ped.dragging = false;
+
             if (_pointerPress != null)
             {
                 ExecuteEvents.ExecuteHierarchy(_pointerPress, ped, ExecuteEvents.pointerUpHandler);
@@ -450,14 +499,38 @@ public class VrUiCursor: NOVRBehaviour
         _wasLeftDown = isLeftDown;
     }
 
+    // Takes over dragging for controls that opt out of the drag threshold (sliders, scrollbars).
+    private void BeginPotentialDrag(GameObject pressed, PointerEventData ped, Vector2 screenPoint)
+    {
+        _pointerDrag = null;
+        _dragging = false;
+        _lastDragPosition = screenPoint;
+
+        var dragHandler = ExecuteEvents.GetEventHandler<IDragHandler>(pressed);
+        if (dragHandler == null) return;
+
+        ped.useDragThreshold = true;
+        ped.pointerDrag = dragHandler;
+        ExecuteEvents.Execute(dragHandler, ped, ExecuteEvents.initializePotentialDrag);
+        if (ped.useDragThreshold)
+        {
+            ped.pointerDrag = null;
+            return;
+        }
+
+        _pointerDrag = dragHandler;
+    }
+
     private static GameObject? GetEventRoot(GameObject? obj)
     {
         if (obj == null) return null;
-        // Walk up to find the first ancestor with IPointerClickHandler (a button root)
+        // Walk up to find the first ancestor with Selectable or IPointerClickHandler
+        // so Scrollbar / Slider children inside a TMP_Dropdown list don't climb out
+        // to the parent TMP_Dropdown.
         Transform t = obj.transform;
         while (t != null)
         {
-            if (t.GetComponent<IPointerClickHandler>() != null)
+            if (t.GetComponent<IPointerClickHandler>() != null || t.GetComponent<Selectable>() != null)
                 return t.gameObject;
             t = t.parent;
         }

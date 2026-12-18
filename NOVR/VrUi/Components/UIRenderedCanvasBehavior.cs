@@ -33,6 +33,13 @@ public class UIRenderedCanvasBehavior : MonoBehaviour
         
         
         ApplyVrUiLayerRecursive(transform);
+
+        // Must happen as part of the world-space conversion: stencil masking stops working
+        // once this canvas leaves the screen-space path.
+        var replaced = MaskHelper.ReplaceStencilMasksWithRectMasks(transform);
+        if (replaced > 0)
+            Debug.Log($"{GetType().Name}: Replaced {replaced} stencil Mask(s) with RectMask2D on {gameObject.name}.");
+
         transform.localPosition = transform.localPosition with { z = 0 };
         var canvas = gameObject.GetComponent<Canvas>();
         if (canvas == null) return;
