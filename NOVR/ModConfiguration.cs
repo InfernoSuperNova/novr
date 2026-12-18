@@ -21,6 +21,7 @@ public class ModConfiguration
     public readonly ConfigEntry<float> MaximumZoom;
     public readonly ConfigEntry<bool> InstantZoomOut;
     public readonly ConfigEntry<string> CursorInputMode;
+    public readonly ConfigEntry<bool> MouseCursorFollowsHead;
     public readonly ConfigEntry<bool> EnableNativeMenuEnvironment;
     public readonly ConfigEntry<bool> EnableExperimentalSteamVrControllerProfiles;
     public readonly ConfigEntry<bool> LogXrStartupDiagnostics;
@@ -97,6 +98,12 @@ public class ModConfiguration
             "Cursor Input Mode",
             "Auto",
             "Selects input source for the VR UI cursor. 'Auto' = use controller if tracked, else mouse. 'Mouse' = always use mouse. 'Controller' = always use controller ray.");
+        MouseCursorFollowsHead = config.Bind(
+            "Experimental",
+            "Mouse Cursor Follows Head",
+            true,
+            "When enabled, the mouse-driven VR cursor is aimed relative to where you are looking, so turning your head moves it. " +
+            "When disabled, it is aimed relative to your seat and only moves when the mouse moves. Has no effect on the controller laser.");
 
         EnableNativeMenuEnvironment = config.Bind(
             "Experimental",
