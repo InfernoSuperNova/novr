@@ -108,7 +108,7 @@ public class ModConfiguration
             "Experimental",
             "Enable Experimental SteamVR Controller Profiles",
             false,
-            "Register a minimal set of OpenXR controller interaction profiles before VR startup. Enables Valve Index, HTC Vive, and Khronos Simple Controller profiles only; hand tracking is not enabled.");
+            "Deprecated: controller interaction profiles (Index, Vive, Oculus/Meta Touch, Khronos Simple) are now always registered before VR startup; this setting has no effect.");
 
         LogXrStartupDiagnostics = config.Bind(
             "Diagnostics",
