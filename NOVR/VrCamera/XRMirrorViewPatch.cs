@@ -27,6 +27,8 @@ internal static class XRMirrorViewPatch
 
     private static Material? _cachedBlitMaterial;
     private static int _cachedBilinearPass = -1;
+    private static Shader? _cachedCheckedShader;
+    private static bool _cachedShaderNeedsFallback;
     private static bool _loggedFallback;
 
     [HarmonyTargetMethod]
@@ -158,12 +160,26 @@ internal static class XRMirrorViewPatch
 
     private static bool ShouldUseBlitterFallback(Material? mat)
     {
-        if (mat == null || mat.shader == null || !mat.shader.isSupported)
+        if (mat == null)
         {
             return true;
         }
 
-        return string.Equals(mat.shader.name, StrippedMirrorShaderName, StringComparison.Ordinal);
+        var shader = mat.shader;
+        if (shader == null)
+        {
+            return true;
+        }
+
+        if (ReferenceEquals(_cachedCheckedShader, shader))
+        {
+            return _cachedShaderNeedsFallback;
+        }
+
+        _cachedCheckedShader = shader;
+        _cachedShaderNeedsFallback = !shader.isSupported ||
+                                     string.Equals(shader.name, StrippedMirrorShaderName, StringComparison.Ordinal);
+        return _cachedShaderNeedsFallback;
     }
 
     private static Material? GetBlitMaterial(TextureDimension dimension)

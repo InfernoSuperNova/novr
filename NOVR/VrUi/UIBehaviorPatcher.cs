@@ -155,6 +155,8 @@ public class UIBehaviorPatcher : NOVRBehaviour
         {
             foreach (var go in Resources.FindObjectsOfTypeAll(typeof(GameObject)) as GameObject[])
             {
+                if (go == null || !go.scene.IsValid() || go.hideFlags != HideFlags.None)
+                    continue;
 
                 var name = go.name;
                 if (_toPatch_name.TryGetValue(name, out var toAddList))

@@ -103,11 +103,16 @@ internal static class HudLayerRendering
 
     private static void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
     {
+        var mainCamera = APIBus.MainCamera;
+        if (mainCamera == null || (camera != mainCamera && camera != _clippedAnchor && camera != _hudAnchor))
+        {
+            return;
+        }
+
         if (!Active) return;
 
         var ui = NOUIManager.I;
-        var mainCamera = APIBus.MainCamera;
-        if (ui == null || mainCamera == null) return;
+        if (ui == null) return;
 
         // The base camera starts every stack (once per eye in multi-pass): work out where the HUD
         // cameras would have rendered. NOUIManager keeps the cockpit HUD camera last and the clipped
