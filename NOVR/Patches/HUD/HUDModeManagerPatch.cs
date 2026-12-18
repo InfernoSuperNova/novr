@@ -52,6 +52,19 @@ internal static class HUDModeManagerPatch
         {
             if (!ShouldForceLegacyCanvas) return;
 
+            if (RemapPhysicalHudWeapons())
+            {
+                // HUD apps read hudWeapons in RefreshSettings; let any already started pick it up.
+                try
+                {
+                    PlayerSettings.OnApplyOptions.Invoke();
+                }
+                catch (System.Exception exception)
+                {
+                    Debug.LogWarning($"[NOVR] Refreshing HUD settings after HUD Weapons remap failed: {exception}");
+                }
+            }
+
             var physicalRoot = SceneSingleton<PhysicalHUDRoot>.i;
             if (physicalRoot == null) return;
 
@@ -59,6 +72,35 @@ internal static class HUDModeManagerPatch
             if (physicalRoot.HUDOverlayCamera != null)
             {
                 physicalRoot.HUDOverlayCamera.enabled = false;
+            }
+        }
+    }
+
+    // 0.35 turned PlayerSettings.hudWeapons into 0 = Physical 3D HUD, 1 = legacy HUD panel, 2 = off.
+    // With LegacyCanvas forced, 0 hides the HUD's weapon status panel (CombatHUD.topRightPanel, which
+    // only shows for 1) and nothing replaces it. Use 1 in memory while forcing, leaving the saved
+    // preference alone so flat-screen play keeps the player's choice.
+    private const int PhysicalHudWeapons = 0;
+    private const int LegacyHudWeapons = 1;
+
+    private static bool RemapPhysicalHudWeapons()
+    {
+        if (PlayerSettings.hudWeapons != PhysicalHudWeapons) return false;
+
+        PlayerSettings.hudWeapons = LegacyHudWeapons;
+        Debug.Log("[NOVR] HUD Weapons is set to the Physical 3D HUD, which NOVR turns off in VR; showing weapons on the legacy HUD instead.");
+        return true;
+    }
+
+    [HarmonyPatch(typeof(PlayerSettings), nameof(PlayerSettings.LoadPrefs))]
+    private static class LoadPrefsPatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix()
+        {
+            if (ShouldForceLegacyCanvas)
+            {
+                RemapPhysicalHudWeapons();
             }
         }
     }

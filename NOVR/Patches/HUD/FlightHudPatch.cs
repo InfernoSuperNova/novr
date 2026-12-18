@@ -20,7 +20,13 @@ internal static class FlightHudPatch
             return;
 
         var cockpitTransform = (Transform)CockpitTransformField.GetValue(__instance);
-        var cockpitRb = __instance.CurrentAircraft?.cockpit?.rb;
+        // 0.35 removed FlightHud.cockpitRB; the game now reads aircraft.cockpit.rb directly.
+        // Explicit Unity null checks: ?. skips UnityEngine.Object's destroyed-object check.
+        var aircraft = __instance.CurrentAircraft;
+        if (aircraft == null || aircraft.cockpit == null)
+            return;
+
+        var cockpitRb = aircraft.cockpit.rb;
         if (cockpitTransform == null || cockpitRb == null)
             return;
 

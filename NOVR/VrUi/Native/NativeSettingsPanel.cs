@@ -586,7 +586,9 @@ public class NativeSettingsPanel : MonoBehaviour
         AddToggleRow("Lag PIP", () => PlayerSettings.lagPip, value => SetHudBool("LagPip", value, static assigned => PlayerSettings.lagPip = assigned));
         AddToggleRow("Range Circle", () => PlayerSettings.rangeCircle, value => SetHudBool("RangeCircle", value, static assigned => PlayerSettings.rangeCircle = assigned));
         AddToggleRow("Gauges", () => PlayerSettings.gauges, value => SetHudBool("Gauges", value, static assigned => PlayerSettings.gauges = assigned));
-        AddIntRow("HUD Weapons", () => PlayerSettings.hudWeapons, value => SetHudInt("HUDWeapons", value, static assigned => PlayerSettings.hudWeapons = assigned), 0, 2, 1, value => value switch { 0 => "HUD", 1 => "PANEL", _ => "OFF" });
+        // 0.35: 0 = Physical 3D HUD, 1 = legacy HUD panel, 2 = off. NOVR forces the legacy HUD in VR
+        // (HUDModeManagerPatch), where 0 shows nothing, so only offer the two values that work here.
+        AddIntRow("HUD Weapons", () => Math.Max(1, PlayerSettings.hudWeapons), value => SetHudInt("HUDWeapons", value, static assigned => PlayerSettings.hudWeapons = assigned), 1, 2, 1, value => value == 1 ? "PANEL" : "OFF");
         AddFloatRow("HMD Width", () => PlayerSettings.hmdWidth, value => SetHudFloat("HMDWidth", value, static assigned => PlayerSettings.hmdWidth = assigned), 500f, hmdWidthMax, 10f, value => $"{value:0} px");
         AddFloatRow("HMD Height", () => PlayerSettings.hmdHeight, value => SetHudFloat("HMDHeight", value, static assigned => PlayerSettings.hmdHeight = assigned), 500f, 1080f, 10f, value => $"{value:0} px");
         AddFloatRow("HMD Side Distance", () => PlayerSettings.hmdSideDist, value => SetHudFloat("HMDSideDist", value, static assigned => PlayerSettings.hmdSideDist = assigned), 100f, hmdSideDistMax, 5f, value => $"{value:0} px");
