@@ -729,8 +729,15 @@ public class VrUiCursor: NOVRBehaviour
             return _projectionReferenceRotation;
         }
 
-        var camera = UiCamera;
-        return camera != null ? camera.transform.rotation : Quaternion.identity;
+        if (ModConfiguration.Instance.MouseCursorFollowsHead.Value)
+        {
+            var camera = UiCamera;
+            return camera != null ? camera.transform.rotation : Quaternion.identity;
+        }
+
+        // Seat-relative, as before the cursor rework: the UI cameras are tracked children
+        // of this space, so its rotation stays fixed while the headset turns.
+        return transform.parent != null ? transform.parent.rotation : Quaternion.identity;
     }
 
     private Transform GetAnchorTransform()
