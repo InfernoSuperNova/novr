@@ -97,13 +97,27 @@ internal static class OpenXrControllerProfileBootstrap
             InputSystem.RegisterLayout<HapticControl>("Haptic");
             Debug.Log("[NOVR] Registered OpenXR InputSystem support layout 'Haptic'.");
 
-            InputSystem.RegisterLayout<UnityEngine.InputSystem.XR.PoseControl>("Pose");
-            Debug.Log("[NOVR] Registered OpenXR InputSystem support layout 'Pose'.");
+            var poseControlType = ResolvePoseControlType();
+            InputSystem.RegisterLayout(poseControlType, "Pose");
+            Debug.Log($"[NOVR] Registered OpenXR InputSystem support layout 'Pose' ({poseControlType.FullName}).");
         }
         catch (Exception exception)
         {
             Debug.LogWarning($"[NOVR] Failed to register OpenXR InputSystem support layouts. Continuing controller profile bootstrap. Exception: {exception}");
         }
+    }
+
+    private static Type ResolvePoseControlType()
+    {
+        var controllerType = Type.GetType(
+            "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile+OculusTouchController, Unity.XR.OpenXR",
+            throwOnError: false);
+        var devicePoseType = controllerType?.GetProperty("devicePose", BindingFlags.Instance | BindingFlags.Public)?.PropertyType;
+        if (devicePoseType != null)
+            return devicePoseType;
+
+        return Type.GetType("UnityEngine.XR.OpenXR.Input.PoseControl, Unity.XR.OpenXR", throwOnError: false)
+            ?? typeof(UnityEngine.InputSystem.XR.PoseControl);
     }
 
     private static List<OpenXRFeature> ReadFeatures(OpenXRSettings settings)
