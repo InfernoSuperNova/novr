@@ -222,7 +222,8 @@ public class NativeVrUiRoot : NOVRBehaviour
             _menuEnvironment?.UpdateEnvironment(_root.transform, shouldShowNativeEnvironment);
         }
 
-        SuppressOriginalMainCanvas(shouldShowNativeUi);
+        // Keep the original menu hidden while Rewired's bindings menu is open over native settings.
+        SuppressOriginalMainCanvas(shouldShowNativeUi || controlMapperOpen);
     }
 
     protected override void OnSettingChanged()

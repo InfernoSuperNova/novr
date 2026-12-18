@@ -269,6 +269,7 @@ public class NativeSettingsPanel : MonoBehaviour
     private void RenderControlsTab()
     {
         AddActionRow("Control Bindings", "VIEW", () => SelectTab(SettingsTab.Bindings));
+        AddActionRow("Game Bindings Menu", "OPEN", OpenGameBindingsMenu);
         AddFloatRow("VR Zoom Speed", () => ModConfiguration.Instance.ZoomSpeed.Value, value => ModConfiguration.Instance.ZoomSpeed.Value = value, 0.1f, 20f, 0.1f, value => $"{value:0.0}x/s");
         AddFloatRow("VR Maximum Zoom", () => ModConfiguration.Instance.MaximumZoom.Value, value => ModConfiguration.Instance.MaximumZoom.Value = value, 1f, 10f, 0.25f, value => $"{value:0.##}x");
         AddToggleRow("VR Instant Zoom Out", () => ModConfiguration.Instance.InstantZoomOut.Value, value => ModConfiguration.Instance.InstantZoomOut.Value = value);
@@ -303,6 +304,7 @@ public class NativeSettingsPanel : MonoBehaviour
             13,
             TextAnchor.MiddleCenter,
             new Color(0.80f, 0.86f, 0.88f, 1f));
+        CreateMenuButton("GAME BINDINGS MENU", _contentRoot, new Vector2(585f, 292f), new Vector2(230f, 30f), ButtonColor, OpenGameBindingsMenu, 13);
 
         if (!ReInput.isReady)
         {
@@ -692,6 +694,13 @@ public class NativeSettingsPanel : MonoBehaviour
             setValue(ClampInt(getValue() + step, min, max));
             ApplyAndRefresh();
         }, 18);
+    }
+
+    // Hands over to Rewired's bindings menu; NativeVrUiRoot hides this panel until Done is clicked.
+    private static void OpenGameBindingsMenu()
+    {
+        if (GameManager.controlMapper != null)
+            GameManager.controlMapper.Open();
     }
 
     private void AddActionRow(string label, string buttonLabel, UnityEngine.Events.UnityAction action)

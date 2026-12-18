@@ -22,7 +22,7 @@ public class UIBehaviorPatcher : NOVRBehaviour
         { typeof(MessageUI), typeof(NOVRGameplayUIBehaviour) },
         { typeof(StatusDisplay), typeof(NOVRStatusDisplayBehavior) },
         { typeof(DynamicMap), typeof(NOVRDynamicMapBehavior) },
-        { typeof(ControlMapper), typeof(NOVRGameplayUIBehaviour) },
+        { typeof(ControlMapper), typeof(NOVRControlMapperBehaviour) },
     };
 
     private static Dictionary<string, List<Type>> _sceneLoadPatchMap = new() // We patch gameobjects by name the first time a scene is loaded (yes we iterate the tree recursively)
@@ -152,6 +152,8 @@ public class UIBehaviorPatcher : NOVRBehaviour
                 {
                     foreach (var toAdd in toAddList)
                     {
+                        if (toAdd == typeof(PositionZeroBehavior) && go.GetComponentInParent<ControlMapper>(true) != null)
+                            continue;
                         Debug.Log($"UIBehaviorPatcher: Adding {toAdd.Name} to {name} (name patch)");
                         if (!go.TryGetComponent(toAdd, out Component _)) AddAndBounceIfActive(go, toAdd);
                     }

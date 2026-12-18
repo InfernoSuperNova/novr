@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -109,7 +110,16 @@ public class VrUiCursor: NOVRBehaviour
     private bool _hasLastControllerRay;
 
     // Direct pointer event state
+    private static readonly PropertyInfo? ScrollWheelDeltaPerTickProperty =
+        typeof(InputSystem).GetProperty("scrollWheelDeltaPerTick", BindingFlags.Static | BindingFlags.NonPublic);
     private PointerEventData? _pointerEventData;
+
+    private static float GetScrollWheelDeltaPerTick()
+    {
+        if (ScrollWheelDeltaPerTickProperty?.GetValue(null) is float delta && delta > 0f)
+            return delta;
+        return 1f;
+    }
     private GameObject? _hovered;
     private GameObject? _pointerPress;
     private GameObject? _pointerDrag;
@@ -119,8 +129,8 @@ public class VrUiCursor: NOVRBehaviour
     private readonly List<RaycastResult> _raycastResults = new();
     private readonly List<GraphicRaycaster> _raycasterBuffer = new();
 
-    // Standard UI input module references — disabled normally, re-enabled when the
-    // original game's control mapper (non-VR screen) is open so mouse clicks work.
+    // Standard UI input module references — kept disabled so desktop input modules never
+    // double-process clicks alongside the VR cursor (including on the VR ControlMapper canvas).
     private StandaloneInputModule? _standaloneInputModule;
     private UnityEngine.InputSystem.UI.InputSystemUIInputModule? _inputSystemUIInputModule;
 
@@ -284,7 +294,7 @@ public class VrUiCursor: NOVRBehaviour
                     _feedProjM02 = p.m02; _feedProjM12 = p.m12;
                 }
 
-                FirePointerEvents(screenPoint, _triggerIsPressed);
+                FirePointerEvents(screenPoint, _triggerIsPressed, Vector2.zero);
             }
 
             UpdateCursorAnimation(triggerDownThisFrame, _triggerIsPressed);
@@ -325,7 +335,7 @@ public class VrUiCursor: NOVRBehaviour
                     _feedProjM00 = p.m00; _feedProjM11 = p.m11;
                     _feedProjM02 = p.m02; _feedProjM12 = p.m12;
                 }
-                FirePointerEvents(screenPoint, realMouse.leftButton.isPressed);
+                FirePointerEvents(screenPoint, realMouse.leftButton.isPressed, realMouse.scroll.ReadValue());
             }
 
             UpdateCursorAnimation(realMouse.leftButton.wasPressedThisFrame, realMouse.leftButton.isPressed);
@@ -372,7 +382,7 @@ public class VrUiCursor: NOVRBehaviour
         }
     }
 
-    private void FirePointerEvents(Vector2 screenPoint, bool isLeftDown)
+    private void FirePointerEvents(Vector2 screenPoint, bool isLeftDown, Vector2 scroll)
     {
         var es = EventSystem.current;
         if (es == null) return;
@@ -444,6 +454,21 @@ public class VrUiCursor: NOVRBehaviour
             var selectable = current.GetComponent<Selectable>();
             if (selectable != null)
                 _cursorOverInteractive = true;
+        }
+
+        // Mouse wheel scrolling for long lists (bindings, settings). Normalize by InputSystem's
+        // scrollWheelDeltaPerTick (1 under Unity 6 UniformAcrossAllPlatforms, 120 under legacy
+        // Windows NonUniform) so UI ScrollRect handlers always receive ~1 per notch. Dispatch from
+        // the raw raycast hit so hovering margins inside a TMP_Dropdown list scrolls its ScrollRect.
+        if (scroll != Vector2.zero)
+        {
+            var scrollTarget = _raycastResults.Count > 0 ? _raycastResults[0].gameObject : current;
+            if (scrollTarget != null)
+            {
+                ped.scrollDelta = scroll / GetScrollWheelDeltaPerTick();
+                ExecuteEvents.ExecuteHierarchy(scrollTarget, ped, ExecuteEvents.scrollHandler);
+                ped.scrollDelta = Vector2.zero;
+            }
         }
 
         // Click & drag handling
@@ -598,15 +623,10 @@ public class VrUiCursor: NOVRBehaviour
 
     private void UpdateStandardUIModuleState()
     {
-        if (_standaloneInputModule == null && _inputSystemUIInputModule == null)
-            return;
-
-        var controlMapperOpen = GameManager.controlMapper != null && GameManager.controlMapper.isOpen;
-
-        if (_standaloneInputModule != null)
-            _standaloneInputModule.enabled = controlMapperOpen;
-        if (_inputSystemUIInputModule != null)
-            _inputSystemUIInputModule.enabled = controlMapperOpen;
+        if (_standaloneInputModule != null && _standaloneInputModule.enabled)
+            _standaloneInputModule.enabled = false;
+        if (_inputSystemUIInputModule != null && _inputSystemUIInputModule.enabled)
+            _inputSystemUIInputModule.enabled = false;
     }
 
     private void UpdateCursorAngles()
