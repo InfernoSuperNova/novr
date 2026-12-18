@@ -121,6 +121,9 @@ public class VrUiCursor: NOVRBehaviour
         return 1f;
     }
     private GameObject? _hovered;
+    private global::MapIcon? _hoveredMapIcon;
+    private float _lastMapHoverCheck;
+    private const float MapHoverInterval = 0.1f;
     private GameObject? _pointerPress;
     private GameObject? _pointerDrag;
     private bool _dragging;
@@ -211,6 +214,7 @@ public class VrUiCursor: NOVRBehaviour
         {
             if (_cursor != null && _cursor.activeSelf)
                 _cursor.SetActive(false);
+            ClearMapHover();
             return;
         }
 
@@ -295,6 +299,11 @@ public class VrUiCursor: NOVRBehaviour
                 }
 
                 FirePointerEvents(screenPoint, _triggerIsPressed, Vector2.zero);
+                UpdateMapHover();
+            }
+            else
+            {
+                ClearMapHover();
             }
 
             UpdateCursorAnimation(triggerDownThisFrame, _triggerIsPressed);
@@ -313,6 +322,7 @@ public class VrUiCursor: NOVRBehaviour
             {
                 if (_cursor != null)
                     _cursor.SetActive(false);
+                ClearMapHover();
                 return;
             }
 
@@ -336,6 +346,11 @@ public class VrUiCursor: NOVRBehaviour
                     _feedProjM02 = p.m02; _feedProjM12 = p.m12;
                 }
                 FirePointerEvents(screenPoint, realMouse.leftButton.isPressed, realMouse.scroll.ReadValue());
+                UpdateMapHover();
+            }
+            else
+            {
+                ClearMapHover();
             }
 
             UpdateCursorAnimation(realMouse.leftButton.wasPressedThisFrame, realMouse.leftButton.isPressed);
@@ -876,28 +891,84 @@ public class VrUiCursor: NOVRBehaviour
 
     public void ForwardMapClickIfNeeded()
     {
-        if (_activeCanvas == null || !_hasActiveCanvas) return;
-        if (_activeCanvas.name != "MapCanvas") return;
+        if (FindMapUnderCursor(out var closest) == null) return;
+        if (closest != null)
+            closest.ClickIcon(global::MapIcon.ClickSource.Mouse);
+    }
 
-        var dynamicMap = Object.FindObjectOfType<global::DynamicMap>();
-        if (dynamicMap == null) return;
+    // MapIcon implements IPointerEnterHandler/IPointerExitHandler and drives
+    // DynamicMap's tooltip from them, but those never fire reliably for the VR
+    // cursor because icon raycastTarget state doesn't track map-view visibility.
+    // Drive DisplayTooltip/HideTooltip directly off the closest-icon lookup used
+    // by clicks (sampled at 10Hz; MapToolTip refreshes itself at 0.2s anyway).
+    private void UpdateMapHover()
+    {
+        if (Time.unscaledTime < _lastMapHoverCheck + MapHoverInterval) return;
+        _lastMapHoverCheck = Time.unscaledTime;
+
+        var dynamicMap = FindMapUnderCursor(out var closest);
+        if (dynamicMap == null)
+        {
+            ClearMapHover();
+            return;
+        }
+
+        if (ReferenceEquals(closest, _hoveredMapIcon)) return;
+        _hoveredMapIcon = closest;
+
+        if (closest != null)
+            dynamicMap.DisplayTooltip(closest);
+        else
+            dynamicMap.HideTooltip();
+    }
+
+    private void ClearMapHover()
+    {
+        if (ReferenceEquals(_hoveredMapIcon, null)) return;
+        _hoveredMapIcon = null;
+
+        var dynamicMap = SceneSingleton<global::DynamicMap>.i;
+        if (dynamicMap != null)
+            dynamicMap.HideTooltip();
+    }
+
+    // Returns the active DynamicMap when the cursor is on the maximized map canvas, plus the
+    // nearest visible MapIcon inside the map viewport within MapClickMaxRadius (null when none
+    // is close enough or cursor is outside the viewport). A non-null map with a null icon means
+    // "on the map canvas, over no icon" so UpdateMapHover hides any stale tooltip.
+    private global::DynamicMap? FindMapUnderCursor(out global::MapIcon? closest)
+    {
+        closest = null;
+        if (_activeCanvas == null || !_hasActiveCanvas) return null;
+
+        var dynamicMap = SceneSingleton<global::DynamicMap>.i;
+        if (dynamicMap == null || !global::DynamicMap.mapMaximized) return null;
+
+        var mapRootCanvas = dynamicMap.maximizedMapCanvas != null
+            ? dynamicMap.maximizedMapCanvas.rootCanvas
+            : dynamicMap.GetComponentInParent<Canvas>()?.rootCanvas;
+        if (mapRootCanvas == null || _activeCanvas.rootCanvas != mapRootCanvas) return null;
 
         var mapImage = dynamicMap.mapImage;
-        if (mapImage == null) return;
+        if (mapImage == null) return dynamicMap;
         var mapImageRect = mapImage.GetComponent<RectTransform>();
-        if (mapImageRect == null) return;
+        if (mapImageRect == null) return dynamicMap;
 
         var rectSize = mapImageRect.rect.size;
-        if (rectSize.x < 1f || rectSize.y < 1f) return;
+        if (rectSize.x < 1f || rectSize.y < 1f) return dynamicMap;
 
         var camera = APIBus.CockpitHudCamera;
-        if (camera == null) return;
+        if (camera == null) return dynamicMap;
 
+        var mapViewport = dynamicMap.mapBackground != null ? dynamicMap.mapBackground.rectTransform : null;
         var cursorScreenPoint = GetScreenPoint();
+        if (mapViewport != null && !RectTransformUtility.RectangleContainsScreenPoint(mapViewport, cursorScreenPoint, camera))
+            return dynamicMap;
+
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
                 mapImageRect, cursorScreenPoint, camera, out var cursorLocal))
         {
-            return;
+            return dynamicMap;
         }
 
         var cursorNorm = new Vector2(cursorLocal.x / rectSize.x, cursorLocal.y / rectSize.y);
@@ -906,15 +977,20 @@ public class VrUiCursor: NOVRBehaviour
             : 0.05f;
         float maxRadiusSqr = maxRadius * maxRadius;
 
-        var icons = UnityEngine.Object.FindObjectsOfType<global::MapIcon>();
-        global::MapIcon? closest = null;
-        float closestSqr = float.MaxValue;
+        var icons = Object.FindObjectsByType<global::MapIcon>(FindObjectsSortMode.None);
+        global::MapIcon? best = null;
+        float bestSqr = float.MaxValue;
 
         foreach (var icon in icons)
         {
             if (icon == null || !icon.gameObject.activeInHierarchy) continue;
+            if (icon.iconImage != null && !icon.iconImage.enabled) continue;
 
-            Vector2 iconScreenPoint = camera.WorldToScreenPoint(icon.transform.position);
+            var iconScreenPoint = camera.WorldToScreenPoint(icon.transform.position);
+            if (iconScreenPoint.z <= 0f) continue;
+            if (mapViewport != null && !RectTransformUtility.RectangleContainsScreenPoint(mapViewport, (Vector2)iconScreenPoint, camera))
+                continue;
+
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
                     mapImageRect, iconScreenPoint, camera, out var iconLocal))
             {
@@ -924,14 +1000,16 @@ public class VrUiCursor: NOVRBehaviour
             var iconNorm = new Vector2(iconLocal.x / rectSize.x, iconLocal.y / rectSize.y);
             float sqr = (iconNorm - cursorNorm).sqrMagnitude;
 
-            if (sqr < closestSqr)
+            if (sqr < bestSqr)
             {
-                closestSqr = sqr;
-                closest = icon;
+                bestSqr = sqr;
+                best = icon;
             }
         }
 
-        if (closest != null && closestSqr <= maxRadiusSqr)
-            closest.ClickIcon(global::MapIcon.ClickSource.Mouse);
+        if (best != null && bestSqr <= maxRadiusSqr)
+            closest = best;
+
+        return dynamicMap;
     }
 }
