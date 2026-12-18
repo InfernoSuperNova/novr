@@ -18,6 +18,14 @@ namespace NOVR.VrUi
         private static InputAction? _leftAimRot;
         private static InputAction? _rightTrigger;
         private static InputAction? _leftTrigger;
+        private static InputAction? _rightGrip;
+        private static InputAction? _leftGrip;
+        private static InputAction? _rightTriggerTouch;
+        private static InputAction? _leftTriggerTouch;
+        // Face buttons / stick click used as explicit "switch to controller
+        // mode" inputs; hand-tracking gestures cannot actuate any of these.
+        private static InputAction? _rightModeButton;
+        private static InputAction? _leftModeButton;
         private static InputAction? _headPos;
         private static InputAction? _headRot;
         private static bool _actionsInitialized;
@@ -28,6 +36,9 @@ namespace NOVR.VrUi
         private static Vector3 _rawRightPos, _rawLeftPos, _rawHeadPos;
         private static Quaternion _rawRightRot, _rawLeftRot, _rawHeadRot;
         private static float _rawRightTrigger, _rawLeftTrigger;
+        private static float _rawRightGrip, _rawLeftGrip;
+        private static float _rawRightTriggerTouch, _rawLeftTriggerTouch;
+        private static float _rawRightModeButton, _rawLeftModeButton;
 
         // Per-frame edge detection — GetTriggerWasPressedThisFrame and
         // GetTriggerWasReleasedThisFrame are idempotent within a frame so a
@@ -39,6 +50,16 @@ namespace NOVR.VrUi
         private static bool _rightTriggerPressedThisFrame;
         private static bool _leftTriggerReleasedThisFrame;
         private static bool _rightTriggerReleasedThisFrame;
+        private static bool _leftGripWasPressedCache;
+        private static bool _rightGripWasPressedCache;
+        private static bool _leftGripPressedThisFrame;
+        private static bool _rightGripPressedThisFrame;
+        private static bool _leftModeButtonWasPressedCache;
+        private static bool _rightModeButtonWasPressedCache;
+        private static bool _leftModeButtonPressedThisFrame;
+        private static bool _rightModeButtonPressedThisFrame;
+        private static bool _leftTriggerPressTrusted;
+        private static bool _rightTriggerPressTrusted;
 
         // Filtered tracking-space poses
         private static Vector3 _filtRightPos, _filtLeftPos;
@@ -72,6 +93,12 @@ namespace NOVR.VrUi
             _headValid = TryReadRawPose(_headPos, _headRot, out _rawHeadPos, out _rawHeadRot);
             _rawRightTrigger = TryReadFloat(_rightTrigger);
             _rawLeftTrigger = TryReadFloat(_leftTrigger);
+            _rawRightGrip = TryReadFloat(_rightGrip);
+            _rawLeftGrip = TryReadFloat(_leftGrip);
+            _rawRightTriggerTouch = TryReadFloat(_rightTriggerTouch);
+            _rawLeftTriggerTouch = TryReadFloat(_leftTriggerTouch);
+            _rawRightModeButton = TryReadFloat(_rightModeButton);
+            _rawLeftModeButton = TryReadFloat(_leftModeButton);
 
             // Initialize filters on first valid data
             if (!_filtInitialized)
@@ -212,10 +239,35 @@ namespace NOVR.VrUi
             _leftTrigger = new InputAction(type: InputActionType.Button, binding: "<XRController>{LeftHand}/triggerPressed");
             _leftTrigger.AddBinding("<XRController>{LeftHand}/trigger");
 
+            _rightGrip = new InputAction(type: InputActionType.Button, binding: "<XRController>{RightHand}/gripPressed");
+            _rightGrip.AddBinding("<XRController>{RightHand}/grip");
+            _leftGrip = new InputAction(type: InputActionType.Button, binding: "<XRController>{LeftHand}/gripPressed");
+            _leftGrip.AddBinding("<XRController>{LeftHand}/grip");
+
+            _rightTriggerTouch = new InputAction(binding: "<XRController>{RightHand}/triggerTouched");
+            _leftTriggerTouch = new InputAction(binding: "<XRController>{LeftHand}/triggerTouched");
+
+            _rightModeButton = new InputAction(type: InputActionType.Button, binding: "<XRController>{RightHand}/primaryButton");
+            _rightModeButton.AddBinding("<XRController>{RightHand}/secondaryButton");
+            _rightModeButton.AddBinding("<XRController>{RightHand}/thumbstickClicked");
+            _rightModeButton.AddBinding("<XRController>{RightHand}/{Primary2DAxisClick}");
+            _leftModeButton = new InputAction(type: InputActionType.Button, binding: "<XRController>{LeftHand}/primaryButton");
+            _leftModeButton.AddBinding("<XRController>{LeftHand}/secondaryButton");
+            _leftModeButton.AddBinding("<XRController>{LeftHand}/thumbstickClicked");
+            _leftModeButton.AddBinding("<XRController>{LeftHand}/{Primary2DAxisClick}");
+
             _headPos = new InputAction(binding: "<XRHMD>/centerEyePosition");
             _headPos.AddBinding("<XRHMD>/devicePosition");
             _headRot = new InputAction(binding: "<XRHMD>/centerEyeRotation");
             _headRot.AddBinding("<XRHMD>/deviceRotation");
+
+            // Disable and hard-reset any existing hand-tracking devices BEFORE enabling
+            // aim actions, so stale dontReset pose controls cannot latch into the Value
+            // actions on enable and hijack Auto cursor mode.
+            InputSystem.onDeviceChange += OnDeviceChange;
+
+            foreach (var device in InputSystem.devices)
+                DisableIfHandTrackingDevice(device);
 
             _rightAimPos.Enable();
             _rightAimRot.Enable();
@@ -223,18 +275,40 @@ namespace NOVR.VrUi
             _leftAimRot.Enable();
             _rightTrigger.Enable();
             _leftTrigger.Enable();
+            _rightGrip.Enable();
+            _leftGrip.Enable();
+            _rightTriggerTouch.Enable();
+            _leftTriggerTouch.Enable();
+            _rightModeButton.Enable();
+            _leftModeButton.Enable();
             _headPos.Enable();
             _headRot.Enable();
-
-            InputSystem.onDeviceChange += OnDeviceChange;
         }
 
         private static void OnDeviceChange(UnityEngine.InputSystem.InputDevice device, InputDeviceChange change)
         {
             if (ModConfiguration.Instance != null && ModConfiguration.Instance.VerboseDiagnostics.Value)
                 Debug.Log($"[VrControllerInput] DeviceChange: {change} name={device.name} layout={device.layout}");
+            if (change == InputDeviceChange.Added)
+                DisableIfHandTrackingDevice(device);
             if (change == InputDeviceChange.Added || change == InputDeviceChange.Removed)
                 LogDiagnostics();
+        }
+
+        // The hand-interaction OpenXR profile is registered so runtimes deliver
+        // tracked hands as distinguishable HandInteraction devices rather than
+        // emulated Touch controllers, but the mod does not use hand input:
+        // disable and hard-reset the devices so bare hands never move the cursor or click.
+        private static void DisableIfHandTrackingDevice(UnityEngine.InputSystem.InputDevice device)
+        {
+            if (device == null || !device.enabled)
+                return;
+            if (device.layout != "HandInteraction" && device.description.product != "Hand Interaction OpenXR")
+                return;
+
+            InputSystem.DisableDevice(device);
+            InputSystem.ResetDevice(device, alsoResetDontResetControls: true);
+            Debug.Log($"[VrControllerInput] Disabled hand tracking device '{device.name}' (layout={device.layout}); hands are intentionally ignored.");
         }
 
         /// <summary>
@@ -402,6 +476,53 @@ namespace NOVR.VrUi
             return hand == XRNode.LeftHand ? _leftTriggerReleasedThisFrame : _rightTriggerReleasedThisFrame;
         }
 
+        public static bool GetGripWasPressedThisFrame(XRNode hand)
+        {
+            EnsureTriggerEdgeCache();
+            return hand == XRNode.LeftHand ? _leftGripPressedThisFrame : _rightGripPressedThisFrame;
+        }
+
+        /// <summary>
+        /// Trigger press edge suitable for switching the cursor into controller
+        /// mode. On Touch-family controllers the press only counts when the
+        /// capacitive triggerTouched sensor is also active — a finger physically
+        /// on the trigger — which Virtual Desktop's hand-tracking controller
+        /// emulation (air pinch = trigger) never reports. Non-Touch controllers
+        /// (Vive, Index, Simple) have no such emulation and pass through as-is.
+        /// </summary>
+        public static bool GetModeSwitchTriggerWasPressedThisFrame(XRNode hand)
+        {
+            EnsureTriggerEdgeCache();
+            return hand == XRNode.LeftHand ? _leftTriggerPressTrusted : _rightTriggerPressTrusted;
+        }
+
+        /// <summary>
+        /// Face button (A/B/X/Y), thumbstick or trackpad click press edge.
+        /// Hand-tracking gestures cannot actuate any of these, so they are
+        /// always a trustworthy "switch to controller mode" signal.
+        /// </summary>
+        public static bool GetModeSwitchButtonWasPressedThisFrame(XRNode hand)
+        {
+            EnsureTriggerEdgeCache();
+            return hand == XRNode.LeftHand ? _leftModeButtonPressedThisFrame : _rightModeButtonPressedThisFrame;
+        }
+
+        private static bool IsTriggerPressTrusted(InputAction? triggerAction, float rawTouch)
+        {
+            if (rawTouch > 0.5f)
+                return true;
+
+            // No touch signal: trust the press unless it comes from a
+            // Touch-family layout, whose real triggers always report touch
+            // before they report a pull. Unity OpenXR registers Quest Touch
+            // Plus/Pro as "QuestTouchPlusController" / "QuestProTouchController".
+            var layout = triggerAction?.activeControl?.device?.layout ?? "";
+            return !layout.Contains("OculusTouch")
+                && !layout.Contains("QuestTouchPlus")
+                && !layout.Contains("QuestProTouch")
+                && !layout.Contains("MetaQuestTouch");
+        }
+
         private static void EnsureTriggerEdgeCache()
         {
             EnsureFrame();
@@ -420,6 +541,29 @@ namespace NOVR.VrUi
 
             _leftTriggerWasPressedCache = leftNow;
             _rightTriggerWasPressedCache = rightNow;
+
+            _leftTriggerPressTrusted = _leftTriggerPressedThisFrame
+                && IsTriggerPressTrusted(_leftTrigger, _rawLeftTriggerTouch);
+            _rightTriggerPressTrusted = _rightTriggerPressedThisFrame
+                && IsTriggerPressTrusted(_rightTrigger, _rawRightTriggerTouch);
+
+            bool leftModeButtonNow = _rawLeftModeButton > 0.5f;
+            bool rightModeButtonNow = _rawRightModeButton > 0.5f;
+
+            _leftModeButtonPressedThisFrame = leftModeButtonNow && !_leftModeButtonWasPressedCache;
+            _rightModeButtonPressedThisFrame = rightModeButtonNow && !_rightModeButtonWasPressedCache;
+
+            _leftModeButtonWasPressedCache = leftModeButtonNow;
+            _rightModeButtonWasPressedCache = rightModeButtonNow;
+
+            bool leftGripNow = _rawLeftGrip > 0.5f;
+            bool rightGripNow = _rawRightGrip > 0.5f;
+
+            _leftGripPressedThisFrame = leftGripNow && !_leftGripWasPressedCache;
+            _rightGripPressedThisFrame = rightGripNow && !_rightGripWasPressedCache;
+
+            _leftGripWasPressedCache = leftGripNow;
+            _rightGripWasPressedCache = rightGripNow;
         }
 
         public static bool TryGetDominantHand(out Vector3 position, out Quaternion rotation, out bool triggerPressed)

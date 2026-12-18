@@ -341,12 +341,29 @@ public class VrUiCursor: NOVRBehaviour
             return;
         }
 
-        bool triggerPressedThisFrame =
-            VrControllerInput.GetTriggerWasPressedThisFrame(XRNode.RightHand) ||
-            VrControllerInput.GetTriggerWasPressedThisFrame(XRNode.LeftHand);
-        if (triggerPressedThisFrame && _runtimeMode != RuntimeInputMode.Controller)
+        // Only physical-controller input may switch into controller mode:
+        // trigger presses gated on the capacitive touch sensor, plus face
+        // buttons/stick clicks. Virtual Desktop's hand-tracking controller
+        // emulation (air pinch = trigger) can produce none of these, so bare
+        // hands can no longer steal the cursor from mouse mode.
+        bool controllerSwitchPressedThisFrame =
+            VrControllerInput.GetModeSwitchTriggerWasPressedThisFrame(XRNode.RightHand) ||
+            VrControllerInput.GetModeSwitchTriggerWasPressedThisFrame(XRNode.LeftHand) ||
+            VrControllerInput.GetModeSwitchButtonWasPressedThisFrame(XRNode.RightHand) ||
+            VrControllerInput.GetModeSwitchButtonWasPressedThisFrame(XRNode.LeftHand);
+        if (controllerSwitchPressedThisFrame && _runtimeMode != RuntimeInputMode.Controller)
         {
             _runtimeMode = RuntimeInputMode.Controller;
+            return;
+        }
+
+        // Grip squeeze hands cursor control back to the mouse.
+        bool gripPressedThisFrame =
+            VrControllerInput.GetGripWasPressedThisFrame(XRNode.RightHand) ||
+            VrControllerInput.GetGripWasPressedThisFrame(XRNode.LeftHand);
+        if (gripPressedThisFrame && _runtimeMode != RuntimeInputMode.Mouse)
+        {
+            _runtimeMode = RuntimeInputMode.Mouse;
         }
     }
 
