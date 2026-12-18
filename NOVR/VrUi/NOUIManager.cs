@@ -5,6 +5,7 @@ using NOVR.VrCamera;
 using NOVR.VrUi.Native;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.XR;
 
 namespace NOVR.VrUi;
 
@@ -14,11 +15,17 @@ public class NOUIManager : NOVRBehaviour
     // The game's overlay camera that renders cockpit interior geometry (layers Cockpit and
     // CockpitAndExternal). The clipped HUD camera must render right after it, because the
     // next camera in the stack (postProcessingRenderer) clears the depth buffer.
-    private const string CockpitRendererCameraName = "cockpitRenderer";
+    internal const string CockpitRendererCameraName = "cockpitRenderer";
     private static readonly FieldInfo? ClearDepthField = AccessTools.Field(typeof(UniversalAdditionalCameraData), "m_ClearDepth");
     private Camera? _cockpitHudCamera;
     private Camera? _clippedHudCamera;
     private GameObject? _smoothedForwardReference;
+    private Camera? _cachedMainCamera;
+    private UniversalAdditionalCameraData? _cachedMainCameraData;
+    private bool _lastHudPassActive;
+    private bool _lastXrEnabled;
+    private int _lastStackCount = -1;
+    private bool _uiCamerasConfigured;
 
     public static NOUIManager I { get; private set; }
 
@@ -56,6 +63,7 @@ public class NOUIManager : NOVRBehaviour
         Create<UIBehaviorPatcher>(transform);
         UIBehaviorPatcher.DoPatching();
         Create<VrUiCursor>(transform);
+        HudLayerRendering.Install();
         Create<VrControllerLaser>(transform);
         Create<NativeVrUiRoot>(transform);
         ConfigureUiCameras();
@@ -69,7 +77,7 @@ public class NOUIManager : NOVRBehaviour
 
     private void Update()
     {
-        ConfigureUiCameras();
+        SyncUiCamerasIfNeeded();
         UpdateSmoothedPosition();
     }
 
@@ -127,18 +135,92 @@ public class NOUIManager : NOVRBehaviour
 
     private void OnMainCameraChanged(Camera? previous, Camera? newCam)
     {
-        if (newCam == null)
-        {
-            return;
-        }
+        _cachedMainCamera = newCam;
+        _cachedMainCameraData = newCam != null ? newCam.gameObject.GetComponent<UniversalAdditionalCameraData>() : null;
+        _lastStackCount = -1;
 
-        var cameraStack = newCam.gameObject.GetComponent<UniversalAdditionalCameraData>()?.cameraStack;
+        var cameraStack = _cachedMainCameraData?.cameraStack;
         if (cameraStack == null)
         {
             return;
         }
 
-        // Append only; EnforceClippedCameraStackPosition orders the stack every frame.
+        SyncCameraStack(cameraStack);
+    }
+
+    private System.Collections.Generic.List<Camera>? GetCachedMainCameraStack()
+    {
+        var mainCamera = APIBus.MainCamera;
+        if (mainCamera == null)
+        {
+            _cachedMainCamera = null;
+            _cachedMainCameraData = null;
+            return null;
+        }
+
+        if (_cachedMainCamera != mainCamera)
+        {
+            _cachedMainCamera = mainCamera;
+            _cachedMainCameraData = mainCamera.GetComponent<UniversalAdditionalCameraData>();
+            _lastStackCount = -1;
+        }
+
+        return _cachedMainCameraData != null ? _cachedMainCameraData.cameraStack : null;
+    }
+
+    private void SyncUiCamerasIfNeeded()
+    {
+        if (!_uiCamerasConfigured)
+        {
+            ConfigureUiCameras();
+            return;
+        }
+
+        var xrEnabled = XRSettings.enabled;
+        if (xrEnabled != _lastXrEnabled)
+        {
+            _lastXrEnabled = xrEnabled;
+            ConfigureUiCamera(CockpitHudCamera);
+        }
+
+        var cameraStack = GetCachedMainCameraStack();
+        if (cameraStack == null) return;
+
+        var hudPassActive = HudLayerRendering.Active;
+        if (hudPassActive == _lastHudPassActive && cameraStack.Count == _lastStackCount)
+        {
+            return;
+        }
+
+        SyncCameraStack(cameraStack);
+    }
+
+    private void SyncCameraStack(System.Collections.Generic.List<Camera> cameraStack)
+    {
+        var hudPassActive = HudLayerRendering.Active;
+        SyncStackMembership(cameraStack);
+        if (!hudPassActive)
+        {
+            EnforceClippedCameraStackPosition(cameraStack);
+        }
+
+        _lastHudPassActive = hudPassActive;
+        _lastStackCount = cameraStack.Count;
+    }
+
+    // Overlay cameras render as part of the main camera's stack. With HudLayerRendering active they
+    // are kept out of it (URP never renders an overlay camera outside a stack, so they cost nothing)
+    // and the pass draws their layers; they stay enabled for pose, planes, culling and pointer rays.
+    private void SyncStackMembership(System.Collections.Generic.List<Camera> cameraStack)
+    {
+        if (HudLayerRendering.Active)
+        {
+            cameraStack.Remove(ClippedHudCamera);
+            cameraStack.Remove(CockpitHudCamera);
+            return;
+        }
+
+        // Append only; EnforceClippedCameraStackPosition orders the stack when membership changes.
         if (!cameraStack.Contains(ClippedHudCamera))
         {
             cameraStack.Add(ClippedHudCamera);
@@ -152,22 +234,23 @@ public class NOUIManager : NOVRBehaviour
 
     private void ConfigureUiCameras()
     {
+        _lastXrEnabled = XRSettings.enabled;
         ConfigureUiCamera(CockpitHudCamera);
         ConfigureClippedHudCamera(ClippedHudCamera);
-        EnforceClippedCameraStackPosition();
+        _uiCamerasConfigured = true;
+
+        var cameraStack = GetCachedMainCameraStack();
+        if (cameraStack != null)
+        {
+            SyncCameraStack(cameraStack);
+        }
     }
 
     // The clipped HUD camera must render directly after the game's cockpitRenderer to see
     // its depth buffer, but the game adds its overlay cameras to the stack at its own pace,
-    // so the position is re-checked every frame.
-    private void EnforceClippedCameraStackPosition()
+    // so the position is re-checked whenever the stack changes.
+    private void EnforceClippedCameraStackPosition(System.Collections.Generic.List<Camera> cameraStack)
     {
-        var mainCamera = APIBus.MainCamera;
-        if (mainCamera == null) return;
-
-        var cameraStack = mainCamera.GetComponent<UniversalAdditionalCameraData>()?.cameraStack;
-        if (cameraStack == null) return;
-
         var clippedHudCamera = ClippedHudCamera;
         var currentIndex = cameraStack.IndexOf(clippedHudCamera);
         if (currentIndex < 0) return;
@@ -206,6 +289,21 @@ public class NOUIManager : NOVRBehaviour
         camera.nearClipPlane = 0.01f;
         camera.farClipPlane = 10000f;
         camera.rect = new Rect(0f, 0f, 1f, 1f);
+        // Wide symmetric mono projection for WorldToScreenPoint / GraphicRaycaster viewport checks.
+        // Setting projectionMatrix directly bypasses CameraPatch (which blocks set_fieldOfView) and
+        // ensures right/left-edge VR panels (~39° off-center) never clip against the narrow 60° mono
+        // frustum (~27° half-angle at 0.9 XR eye aspect) when HudLayerRendering keeps this camera
+        // out of URP's cameraStack. OpenXR stereo rendering uses XRPass matrices and ignores this.
+        // Only apply while XR is active so flatscreen fallback keeps the standard projection.
+        if (XRSettings.enabled)
+        {
+            var aspect = camera.pixelHeight > 0 ? Mathf.Max(1.0f, (float)camera.pixelWidth / camera.pixelHeight) : 1.0f;
+            camera.projectionMatrix = Matrix4x4.Perspective(120f, aspect, camera.nearClipPlane, camera.farClipPlane);
+        }
+        else
+        {
+            camera.ResetProjectionMatrix();
+        }
     }
 
     private static void ConfigureClippedHudCamera(Camera camera)
