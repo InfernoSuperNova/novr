@@ -93,6 +93,10 @@ public class VrCameraManager: MonoBehaviour
                     {
                         EnsureTrackedMainCameraRig(camera, _cachedTrackedCamera);
                     }
+                    else
+                    {
+                        DetailRendererVrCameraFix.BindToTrackedCamera(_cachedTrackedCamera);
+                    }
                     continue;
                 }
 
