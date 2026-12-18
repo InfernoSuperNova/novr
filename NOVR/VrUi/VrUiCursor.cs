@@ -113,6 +113,8 @@ public class VrUiCursor: NOVRBehaviour
     private static readonly PropertyInfo? ScrollWheelDeltaPerTickProperty =
         typeof(InputSystem).GetProperty("scrollWheelDeltaPerTick", BindingFlags.Static | BindingFlags.NonPublic);
     private PointerEventData? _pointerEventData;
+    private BaseEventData? _selectedEventData;
+    private EventSystem? _selectedEventDataOwner;
 
     private static float GetScrollWheelDeltaPerTick()
     {
@@ -210,6 +212,8 @@ public class VrUiCursor: NOVRBehaviour
 
     private void Update()
     {
+        SendUpdateToSelectedObject();
+
         if (!Application.isFocused)
         {
             if (_cursor != null && _cursor.activeSelf)
@@ -360,6 +364,32 @@ public class VrUiCursor: NOVRBehaviour
                 ForwardMapClickIfNeeded();
             }
         }
+    }
+
+    // Standard UI input modules normally dispatch updateSelectedHandler each frame,
+    // which is where TMP_InputField / InputField reads keyboard input. Because NOVR
+    // disables those modules in VR, forward updateSelectedHandler directly unless a
+    // standard module is currently enabled (e.g. while ControlMapper is open).
+    private void SendUpdateToSelectedObject()
+    {
+        if ((_standaloneInputModule != null && _standaloneInputModule.enabled) ||
+            (_inputSystemUIInputModule != null && _inputSystemUIInputModule.enabled))
+            return;
+
+        var eventSystem = EventSystem.current;
+        if (eventSystem == null) return;
+
+        var selected = eventSystem.currentSelectedGameObject;
+        if (selected == null) return;
+
+        if (_selectedEventData == null || !ReferenceEquals(_selectedEventDataOwner, eventSystem))
+        {
+            _selectedEventData = new BaseEventData(eventSystem);
+            _selectedEventDataOwner = eventSystem;
+        }
+
+        _selectedEventData.Reset();
+        ExecuteEvents.Execute(selected, _selectedEventData, ExecuteEvents.updateSelectedHandler);
     }
 
     private void CheckModeToggleRequests()
