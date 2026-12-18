@@ -972,7 +972,7 @@ public sealed class NativeMenuEnvironment : MonoBehaviour
             var rigidbody = rigidbodies[index];
             if (rigidbody == null) continue;
 
-            rigidbody.velocity = Vector3.zero;
+            rigidbody.linearVelocity = Vector3.zero;
             rigidbody.angularVelocity = Vector3.zero;
             rigidbody.useGravity = false;
             rigidbody.isKinematic = true;

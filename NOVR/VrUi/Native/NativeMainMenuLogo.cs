@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using UnityEngine;
 
 namespace NOVR.VrUi.Native;
@@ -7,6 +8,12 @@ namespace NOVR.VrUi.Native;
 public static class NativeMainMenuLogo
 {
     private const string LogoAssetRelativePath = "Assets/MainMenuLogo.png";
+    private static readonly MethodInfo? LoadImageBytesMethod = typeof(ImageConversion).GetMethod(
+        "LoadImage",
+        BindingFlags.Public | BindingFlags.Static,
+        null,
+        new[] { typeof(Texture2D), typeof(byte[]), typeof(bool) },
+        null);
     private static Texture2D? _texture;
     private static bool _loadAttempted;
 
@@ -39,7 +46,8 @@ public static class NativeMainMenuLogo
                 wrapMode = TextureWrapMode.Clamp
             };
 
-            if (ImageConversion.LoadImage(texture, bytes, markNonReadable: true))
+            if (LoadImageBytesMethod != null &&
+                LoadImageBytesMethod.Invoke(null, new object[] { texture, bytes, true }) is true)
             {
                 _texture = texture;
                 return _texture;

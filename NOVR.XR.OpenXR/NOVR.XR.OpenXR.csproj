@@ -15,7 +15,7 @@
         <TargetFramework>net48</TargetFramework>
         <RootNamespace>UnityEngine.XR.OpenXR</RootNamespace>
         <AssemblyName>Unity.XR.OpenXR</AssemblyName>
-        <DefineConstants>$(DefineConstants);USE_INPUT_SYSTEM_POSE_CONTROL;USE_STICK_CONTROL_THUMBSTICKS</DefineConstants>
+        <DefineConstants>$(DefineConstants);USE_INPUT_SYSTEM_POSE_CONTROL;USE_STICK_CONTROL_THUMBSTICKS;UNITY_2023_2_OR_NEWER;UNITY_6000_0_OR_NEWER;UNITY_6000_1_OR_NEWER;UNITY_6000_2_OR_NEWER;UNITY_6000_3_OR_NEWER;UNITY_RENDER_PIPELINES_UNIVERSAL</DefineConstants>
     </PropertyGroup>
 
     <ItemGroup Condition=" '$(NuclearOptionGameDirResolved)' == 'NUCLEAR_OPTION_NOT_FOUND' ">

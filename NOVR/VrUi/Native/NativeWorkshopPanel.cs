@@ -2,16 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using HarmonyLib;
 using NuclearOption.ModScripts;
 using NuclearOption.Workshop;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.XR;
 
 namespace NOVR.VrUi.Native;
 
 public class NativeWorkshopPanel : MonoBehaviour
 {
     private const int PageSize = 10;
+
+    internal static bool IsNativeWorkshopOpen { get; private set; }
 
     private static readonly Color BackgroundColor = new(0.025f, 0.035f, 0.045f, 0.92f);
     private static readonly Color PanelColor = new(0.05f, 0.06f, 0.065f, 0.94f);
@@ -29,6 +33,7 @@ public class NativeWorkshopPanel : MonoBehaviour
     private readonly List<Button> _tabButtons = new();
 
     private NativeGameActionAdapter? _actions;
+    private Action? _onBackRequested;
     private RectTransform? _container;
     private SteamWorkshop? _steamWorkshop;
     private Font? _font;
@@ -58,9 +63,10 @@ public class NativeWorkshopPanel : MonoBehaviour
     private SteamWorkshopItem? _selectedItem;
     private CancellationTokenSource? _previewCancellation;
 
-    public void Initialize(NativeGameActionAdapter actions, RectTransform root)
+    public void Initialize(NativeGameActionAdapter actions, RectTransform root, Action? onBackRequested = null)
     {
         _actions = actions;
+        _onBackRequested = onBackRequested;
         _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
         _steamWorkshop = gameObject.GetComponent<SteamWorkshop>() ?? gameObject.AddComponent<SteamWorkshop>();
         BuildLayout(root);
@@ -70,6 +76,7 @@ public class NativeWorkshopPanel : MonoBehaviour
     {
         if (_container == null) return;
 
+        IsNativeWorkshopOpen = visible;
         if (visible && !_wasVisible)
         {
             SetStatus("Refreshing Workshop.");
@@ -78,6 +85,16 @@ public class NativeWorkshopPanel : MonoBehaviour
 
         _wasVisible = visible;
         NativePanelTransition.SetVisible(_container, visible);
+    }
+
+    private void OnDisable()
+    {
+        IsNativeWorkshopOpen = false;
+    }
+
+    private void OnDestroy()
+    {
+        IsNativeWorkshopOpen = false;
     }
 
     private void BuildLayout(RectTransform root)
@@ -473,6 +490,8 @@ public class NativeWorkshopPanel : MonoBehaviour
 
     private void BackToMainMenu()
     {
+        IsNativeWorkshopOpen = false;
+        _onBackRequested?.Invoke();
         if (_actions?.TryCloseWorkshopMenu() != true)
         {
             _actions?.TryInvokeCurrentMenuButton("Back", "< BACK", "BACK", "MenuExit_Button");
@@ -547,8 +566,8 @@ public class NativeWorkshopPanel : MonoBehaviour
     private string GetCurrentTag()
     {
         return _tab == WorkshopTab.AircraftLiveries
-            ? ModTypes.AircraftLivery.Tag
-            : ModTypes.Missions.Tag;
+            ? ModTypes.AircraftLivery.Name
+            : ModTypes.Missions.Name;
     }
 
     private static string GetOrderLabel(OrderBy orderBy)
@@ -717,5 +736,18 @@ public class NativeWorkshopPanel : MonoBehaviour
         public Text NameText { get; }
         public Text OwnerText { get; }
         public Text StateText { get; }
+    }
+
+    // While NOVR's native VR Workshop panel is active, prevent the hidden original WorkshopMenu's
+    // ListWorkshopPanel from launching a competing concurrent SteamWorkshop.RefreshItems call that
+    // collides on static SteamWorkshop.ownerNamesToUpdate.Add(...).
+    [HarmonyPatch(typeof(ListWorkshopPanel), "GetFirstPage")]
+    private static class SuppressHiddenWorkshopQueryPatch
+    {
+        [HarmonyPrefix]
+        private static bool Prefix()
+        {
+            return !(XRSettings.enabled && (IsNativeWorkshopOpen || ModConfiguration.Instance?.EnableNativeMenuUi.Value == true));
+        }
     }
 }

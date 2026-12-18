@@ -570,7 +570,15 @@ private void LogMissingObjectDiagnostic(string trigger)
         }
 
         ReplaceCloudPlaneTemplate(cloudLayer.gameObject);
-        _weatherSets = GetFieldValue<WeatherSet[]>(cloudLayer, "weatherSets") ?? Array.Empty<WeatherSet>();
+        var currentWeatherSet = GetFieldValue<WeatherSet>(cloudLayer, "currentWeatherSet");
+        if (currentWeatherSet != null)
+        {
+            _weatherSets = new[] { currentWeatherSet };
+        }
+        else
+        {
+            _weatherSets = Resources.FindObjectsOfTypeAll<WeatherSet>();
+        }
         ReplaceMaterialTemplate(ref _cloudLayerMaterialTemplate, GetFieldValue<Material>(cloudLayer, "layerMaterial"), "NOVR Cached Cloudlayer");
         ReplaceMaterialTemplate(ref _cloudMaterialTemplate, GetFieldValue<Material>(cloudLayer, "cloudMaterial"), "NOVR Cached MeshCloud");
         ReplaceMaterialTemplate(ref _distantCloudMaterialTemplate, GetFieldValue<Material>(cloudLayer, "distantCloudMaterial"), "NOVR Cached MeshCloud Distant");

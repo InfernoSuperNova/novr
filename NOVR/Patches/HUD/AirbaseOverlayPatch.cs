@@ -134,7 +134,7 @@ internal static class AirbaseOverlayPatch
         var runwayEndPosition = runwayUsage.Value.GetEnd().position;
         var distanceToRunwayEnd = FastMath.Distance(aircraft.transform.position, runwayEndPosition);
         var runwayVelocity = runwayUsage.Value.Runway.GetVelocity();
-        var closingSpeed = Vector3.Dot(aircraft.rb.velocity - runwayVelocity, (runwayEndPosition - aircraft.transform.position).normalized);
+        var closingSpeed = Vector3.Dot(aircraft.rb.linearVelocity - runwayVelocity, (runwayEndPosition - aircraft.transform.position).normalized);
         var timeToRunwayEnd = distanceToRunwayEnd / closingSpeed;
         var aimPointWorldPosition = runwayUsage.Value.GetGlideslopeAimpoint(
             aircraft,

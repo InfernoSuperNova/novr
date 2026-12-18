@@ -283,7 +283,7 @@ public class NativeVrUiRoot : NOVRBehaviour
         _settingsPanel.Initialize(_actions, rectTransform);
         _settingsPanel.SetVisible(false);
         _workshopPanel = _root.AddComponent<NativeWorkshopPanel>();
-        _workshopPanel.Initialize(_actions, rectTransform);
+        _workshopPanel.Initialize(_actions, rectTransform, OnWorkshopBackRequested);
         _workshopPanel.SetVisible(false);
         _vrUiSettingsPanel = _root.AddComponent<NativeVrUiSettingsPanel>();
         _vrUiSettingsPanel.Initialize(rectTransform, CloseVrUiSettingsPanel, RecenterMenu);
@@ -690,7 +690,7 @@ public class NativeVrUiRoot : NOVRBehaviour
     {
         if (_mainCanvas == null) return false;
 
-        var pickers = _mainCanvas.GetComponentsInChildren<global::MissionsPicker>(true);
+        var pickers = _mainCanvas.GetComponentsInChildren<global::MissionPicker>(true);
         for (var index = 0; index < pickers.Length; index++)
         {
             if (pickers[index].gameObject.activeInHierarchy)
@@ -785,6 +785,11 @@ public class NativeVrUiRoot : NOVRBehaviour
             _workshopRequestTime = Time.unscaledTime;
             ShowWorkshopPanelImmediately();
         }
+    }
+
+    private void OnWorkshopBackRequested()
+    {
+        _workshopRequested = false;
     }
 
     private void OpenVrUiSettingsPanel()
