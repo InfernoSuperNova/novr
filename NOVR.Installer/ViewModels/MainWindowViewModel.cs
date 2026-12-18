@@ -27,10 +27,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private bool _showUninstallFinish;
     private Func<Task<string?>>? _browseForFolderAsync;
     private Task<DownloadedNovrRelease>? _latestNovrDownloadTask;
-    private object _downloadLock = new();
-    
-    
-    private string _latestReleaseZip = string.Empty;
+    private readonly object _downloadLock = new();
+    private readonly List<string> _trackedTempDirs = new();
 
     public MainWindowViewModel()
     {
@@ -140,29 +138,68 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public async Task InitializeAsync()
     {
-        await ScanAsync();
-        var progress = new Progress<string>(message => Status = message);
-        await EnsureLatestNovrReleaseDownloadedAsync(progress, CancellationToken.None);
-        
-        var currentInstalled = GameInfo?.Version;
-        var latest = _releaseClient.FoundNOVRRelease;
+        try
+        {
+            await ScanAsync();
+            var progress = new Progress<string>(message => Status = message);
+            await EnsureLatestNovrReleaseDownloadedAsync(progress, CancellationToken.None);
 
-        var installType = InstallType.Install;
-        ((IProgress<string>)progress).Report($"Latest: {latest}");
-        
-        if (GameInfo?.ModState == InstallState.FullyInstalled && currentInstalled >= latest)
-        {
-            ((IProgress<string>)progress).Report($"NOVR is up to date. {latest}");
-            installType = InstallType.Repair;
+            var currentInstalled = GameInfo?.Version ?? ReleaseVersion.Zero;
+            var latest = _releaseClient.FoundNOVRRelease;
+
+            var installType = InstallType.Install;
+            ((IProgress<string>)progress).Report($"Latest: {latest}");
+
+            if (GameInfo?.ModState == InstallState.FullyInstalled && !GameInfo.HasBepInEx)
+            {
+                ((IProgress<string>)progress).Report($"BepInEx repair/upgrade needed ({GameInfo.BepInExStatus}).");
+                installType = InstallType.Repair;
+            }
+            else if (GameInfo?.ModState == InstallState.FullyInstalled && currentInstalled >= latest)
+            {
+                ((IProgress<string>)progress).Report($"NOVR is up to date. {latest}");
+                installType = InstallType.Repair;
+            }
+            else if (GameInfo?.ModState == InstallState.FullyInstalled && currentInstalled < latest)
+            {
+                ((IProgress<string>)progress).Report($"Update available. {currentInstalled} -> {latest}");
+                installType = InstallType.Update;
+            }
+
+            // I don't know why this has to be done like this but it does
+            ((IProgress<string>)new Progress<string>(message => PrimaryActionText = message)).Report(installType.ToString());
         }
-        else if (GameInfo?.ModState == InstallState.FullyInstalled && currentInstalled < latest)
+        catch (Exception ex)
         {
-            ((IProgress<string>)progress).Report($"Update available. {currentInstalled} -> {latest}");
-            installType = InstallType.Update;
+            Status = "Could not check latest NOVR release.";
+            var hint = ex is HttpRequestException
+                ? "Check your internet connection, proxy settings, or GitHub API rate limit and click Rescan or try again."
+                : "You can still select your game folder or retry.";
+            Details = BuildDetails(GameInfo) + Environment.NewLine + ex.Message + Environment.NewLine + hint;
         }
-        
-        // I don't know why this has to be done like this but it does
-        ((IProgress<string>)new Progress<string>(message => PrimaryActionText = message)).Report(installType.ToString());
+    }
+
+    public void Cleanup()
+    {
+        List<string> dirsToDelete;
+        lock (_downloadLock)
+        {
+            dirsToDelete = new List<string>(_trackedTempDirs);
+            _trackedTempDirs.Clear();
+            _latestNovrDownloadTask = null;
+        }
+
+        foreach (var dir in dirsToDelete)
+        {
+            try
+            {
+                FileSystemInstaller.TryDeleteDirectory(dir);
+            }
+            catch
+            {
+                // Best-effort temp cleanup on exit.
+            }
+        }
     }
 
     
@@ -181,6 +218,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         CancellationToken cancellationToken)
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "novr-installer-" + Guid.NewGuid().ToString("N"));
+        lock (_downloadLock)
+        {
+            _trackedTempDirs.Add(tempDir);
+        }
 
         try
         {
@@ -194,6 +235,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
             lock (_downloadLock)
             {
+                _trackedTempDirs.Remove(tempDir);
                 _latestNovrDownloadTask = null;
             }
 
@@ -388,8 +430,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             return "No game folder selected.";
         }
 
+        var bepInExText = !string.IsNullOrWhiteSpace(info.BepInExStatus)
+            ? info.BepInExStatus
+            : (info.HasBepInEx ? "installed" : "not installed");
+
         return $"Game: {info.GameDir}{Environment.NewLine}" +
-               $"BepInEx: {(info.HasBepInEx ? "installed" : "not installed")}{Environment.NewLine}" +
+               $"BepInEx: {bepInExText}{Environment.NewLine}" +
                $"NOVR: {info.ModState}";
     }
 
@@ -445,9 +491,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private static void TryDeleteDirectory(string path)
     {
-        if (Directory.Exists(path))
+        try
         {
-            Directory.Delete(path, recursive: true);
+            FileSystemInstaller.TryDeleteDirectory(path);
+        }
+        catch
+        {
+            // Best-effort temp cleanup.
         }
     }
 }

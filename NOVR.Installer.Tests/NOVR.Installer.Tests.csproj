@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <InstallerTargetFramework Condition="'$(InstallerTargetFramework)' == ''">net10.0</InstallerTargetFramework>
+    <TargetFramework>$(InstallerTargetFramework)</TargetFramework>
+    <RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>
+    <SelfContained>true</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <SkipNuclearOptionReferences>true</SkipNuclearOptionReferences>
+    <RootNamespace>NOVR.Installer.Tests</RootNamespace>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NOVR.Installer\NOVR.Installer.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -23,7 +23,7 @@ public sealed class GitHubReleaseClient
     {
         progress.Report("Checking latest NOVR release...");
         var release = await GetLatestReleaseAsync(InstallerConstants.GitHubOwner, InstallerConstants.GitHubRepo, cancellationToken);
-        FoundNOVRRelease = (ReleaseVersion)release.TagName;
+        FoundNOVRRelease = ReleaseVersion.TryParse(release.TagName, out var parsed) ? parsed : ReleaseVersion.Zero;
         var asset = release.Assets.FirstOrDefault(asset =>
             asset.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
             !asset.Name.Contains("bepinex", StringComparison.OrdinalIgnoreCase));
