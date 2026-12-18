@@ -67,6 +67,8 @@ public class VrUiCursor: NOVRBehaviour
     private float _lastCursorClickTime = -100f;
     private bool _hasProjectionReferenceOverride;
     private Quaternion _projectionReferenceRotation = Quaternion.identity;
+    private bool _hasProjectionReferencePosition;
+    private Vector3 _projectionReferencePosition;
 
     private Mouse? _realMouse;
     private bool _isOffscreen;
@@ -166,8 +168,17 @@ public class VrUiCursor: NOVRBehaviour
         _runtimeMode = mode;
     }
 
+    public void SetProjectionReference(Vector3 referencePosition, Quaternion referenceRotation)
+    {
+        _projectionReferencePosition = referencePosition;
+        _hasProjectionReferencePosition = true;
+        _projectionReferenceRotation = referenceRotation;
+        _hasProjectionReferenceOverride = true;
+    }
+
     public void SetProjectionReferenceRotation(Quaternion referenceRotation)
     {
+        _hasProjectionReferencePosition = false;
         _projectionReferenceRotation = referenceRotation;
         _hasProjectionReferenceOverride = true;
     }
@@ -175,6 +186,7 @@ public class VrUiCursor: NOVRBehaviour
     public void ClearProjectionReferenceRotation()
     {
         _hasProjectionReferenceOverride = false;
+        _hasProjectionReferencePosition = false;
     }
 
     // Routes a synthetic click to whatever the cursor is over, by reusing the
@@ -627,8 +639,7 @@ public class VrUiCursor: NOVRBehaviour
 
         var mousePos = mouse.position.ReadValue();
 
-        Transform anchor = GetAnchorTransform();
-        Vector3 probeOrigin = anchor != null ? anchor.position : camera.transform.position;
+        Vector3 probeOrigin = GetProbeOrigin(camera);
         Quaternion referenceRotation = GetProjectionReferenceRotation();
 
         // Compute mouse-driven world direction
@@ -740,13 +751,24 @@ public class VrUiCursor: NOVRBehaviour
         return transform.parent != null ? transform.parent.rotation : Quaternion.identity;
     }
 
-    private Transform GetAnchorTransform()
+    private Vector3 GetProbeOrigin(Camera camera)
     {
-        if (_hasProjectionReferenceOverride)
+        if (!ModConfiguration.Instance.MouseCursorFollowsHead.Value)
         {
-            return APIBus.CockpitHudReference?.transform;
+            if (_hasProjectionReferenceOverride && _hasProjectionReferencePosition)
+            {
+                return _projectionReferencePosition;
+            }
+
+            return transform.parent != null ? transform.parent.position : Vector3.zero;
         }
-        return null;
+
+        if (_hasProjectionReferenceOverride && APIBus.CockpitHudReference != null)
+        {
+            return APIBus.CockpitHudReference.transform.position;
+        }
+
+        return camera.transform.position;
     }
     
     private void EnsureCursorCanvas(Camera uiCaptureCamera)
