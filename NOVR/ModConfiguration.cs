@@ -25,6 +25,7 @@ public class ModConfiguration
     public readonly ConfigEntry<bool> EnableExperimentalSteamVrControllerProfiles;
     public readonly ConfigEntry<bool> LogXrStartupDiagnostics;
     public readonly ConfigEntry<bool> VerboseDiagnostics;
+    public readonly ConfigEntry<bool> SinglePassHud;
     public readonly ConfigEntry<float> CockpitHeadForwardOffset;
     public readonly ConfigEntry<float> CockpitHeadRightOffset;
     public readonly ConfigEntry<KeyCode> RecenterShortcut;
@@ -123,6 +124,15 @@ public class ModConfiguration
             "(controller laser dumps, controller input pose dumps, cursor mode dumps, " +
             "asset-cache waiting messages). Disabled by default for performance — " +
             "enable only when troubleshooting.");
+
+        SinglePassHud = config.Bind(
+            "Performance",
+            "Draw HUD Without Extra Cameras",
+            true,
+            "Draw the VR HUD and menu layers in one URP Render Graph pass at the end of the game's camera " +
+            "stack instead of through two extra overlay cameras. Required on Nuclear Option 0.35 / Unity 6: " +
+            "the overlay cameras still render there, but nothing they draw reaches the headset, so turning " +
+            "this off hides the HUD and every VR menu.");
 
         CockpitHeadForwardOffset = config.Bind(
             "Experimental",
