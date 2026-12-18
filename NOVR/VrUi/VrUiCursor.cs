@@ -219,6 +219,7 @@ public class VrUiCursor: NOVRBehaviour
             if (_cursor != null && _cursor.activeSelf)
                 _cursor.SetActive(false);
             ClearMapHover();
+            ClearPointerHover();
             return;
         }
 
@@ -308,6 +309,7 @@ public class VrUiCursor: NOVRBehaviour
             else
             {
                 ClearMapHover();
+                ClearPointerHover();
             }
 
             UpdateCursorAnimation(triggerDownThisFrame, _triggerIsPressed);
@@ -327,6 +329,7 @@ public class VrUiCursor: NOVRBehaviour
                 if (_cursor != null)
                     _cursor.SetActive(false);
                 ClearMapHover();
+                ClearPointerHover();
                 return;
             }
 
@@ -355,6 +358,7 @@ public class VrUiCursor: NOVRBehaviour
             else
             {
                 ClearMapHover();
+                ClearPointerHover();
             }
 
             UpdateCursorAnimation(realMouse.leftButton.wasPressedThisFrame, realMouse.leftButton.isPressed);
@@ -432,7 +436,14 @@ public class VrUiCursor: NOVRBehaviour
         var es = EventSystem.current;
         if (es == null) return;
 
-        if (_activeCanvas == null || !_hasActiveCanvas) return;
+        if (_activeCanvas == null || !_hasActiveCanvas)
+        {
+            ClearPointerHover();
+            return;
+        }
+
+        if (_hovered != null && !_hovered.activeInHierarchy)
+            ClearPointerHover();
 
         var ped = _pointerEventData;
         if (ped == null)
@@ -491,6 +502,14 @@ public class VrUiCursor: NOVRBehaviour
             {
                 ExecuteEvents.ExecuteHierarchy(current, ped, ExecuteEvents.pointerEnterHandler);
             }
+        }
+
+        // Dispatch pointer move from the raw hit graphic so IPointerMoveHandler tooltips
+        // (e.g. ShowHoverText on ConvoyPurchaseOption, AircraftInventoryMenu, warheadsHoverText)
+        // position immediately on enter and track the VR cursor.
+        if (_raycastResults.Count > 0)
+        {
+            ExecuteEvents.ExecuteHierarchy(_raycastResults[0].gameObject, ped, ExecuteEvents.pointerMoveHandler);
         }
 
         _cursorOverInteractive = false;
@@ -587,6 +606,18 @@ public class VrUiCursor: NOVRBehaviour
     }
 
     // Takes over dragging for controls that opt out of the drag threshold (sliders, scrollbars).
+    private void ClearPointerHover()
+    {
+        if (_hovered == null) return;
+        var previous = _hovered;
+        _hovered = null;
+        _cursorOverInteractive = false;
+
+        var ped = _pointerEventData;
+        if (ped != null)
+            ExecuteEvents.ExecuteHierarchy(previous, ped, ExecuteEvents.pointerExitHandler);
+    }
+
     private void BeginPotentialDrag(GameObject pressed, PointerEventData ped, Vector2 screenPoint)
     {
         _pointerDrag = null;
