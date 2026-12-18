@@ -52,7 +52,7 @@ internal static class ObjectiveOverlayPatch
         var hudTransform = cockpitHudCamera.transform;
         var hudDirection = hudTransform.TransformDirection(mainCameraLocal.normalized);
         var hudPosition = hudTransform.position + hudDirection * VrHudProjectionHelper.HudDistance;
-        var facingRotation = Quaternion.LookRotation(hudDirection, hudTransform.up);
+        var facingRotation = SafeLookRotation(hudDirection, hudTransform.up, hudTransform.forward, hudTransform.right);
         var labelUp = facingRotation * Vector3.up;
 
         // Prefab roots can carry localScale.z == 0 (harmless on flat screen, causes shear/flat glyphs in VR perspective).
@@ -105,8 +105,11 @@ internal static class ObjectiveOverlayPatch
         if (overlays == null || overlays.Count < 2)
             return false;
 
-        var hudOrigin = cockpitHudCamera.transform.position;
-        var hudUp = cockpitHudCamera.transform.up;
+        var hudTransform = cockpitHudCamera.transform;
+        var hudOrigin = hudTransform.position;
+        var hudUp = hudTransform.up;
+        var hudForward = hudTransform.forward;
+        var hudRight = hudTransform.right;
         const float thresholdSq = OverlapSeparationDistance * OverlapSeparationDistance;
 
         for (var i = 0; i < overlays.Count; i++)
@@ -138,7 +141,7 @@ internal static class ObjectiveOverlayPatch
                 if (dir.sqrMagnitude <= Mathf.Epsilon)
                     continue;
 
-                var facing = Quaternion.LookRotation(dir, hudUp);
+                var facing = SafeLookRotation(dir, hudUp, hudForward, hudRight);
                 var nudged = secondPos - (facing * Vector3.up) * OverlapSeparationDistance;
                 secondText.transform.position = hudOrigin + (nudged - hudOrigin).normalized * VrHudProjectionHelper.HudDistance;
                 secondText.transform.rotation = facing;
@@ -146,6 +149,17 @@ internal static class ObjectiveOverlayPatch
         }
 
         return false;
+    }
+
+    private static Quaternion SafeLookRotation(Vector3 forward, Vector3 preferredUp, Vector3 fallbackForward, Vector3 fallbackRight)
+    {
+        var up = preferredUp;
+        if (Mathf.Abs(Vector3.Dot(forward, up)) > 0.99f)
+        {
+            up = Mathf.Abs(Vector3.Dot(forward, fallbackForward)) > 0.99f ? fallbackRight : fallbackForward;
+        }
+
+        return Quaternion.LookRotation(forward, up);
     }
 
     private static void EnsureNonZeroDepthScale(Transform transform)
