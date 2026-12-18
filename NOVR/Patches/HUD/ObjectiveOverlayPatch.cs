@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Reflection;
 using HarmonyLib;
 using NOVR.PatchHelper;
 using NOVR.VrUi.HarmonyPatches;
@@ -10,12 +9,19 @@ namespace NOVR.Patches.HUD;
 
 internal static class ObjectiveOverlayPatch
 {
-    private static readonly FieldInfo ObjectivePointerField = AccessTools.Field(typeof(ObjectiveOverlay), "objectivePointer");
-    private static readonly FieldInfo ObjectiveDotField = AccessTools.Field(typeof(ObjectiveOverlay), "objectiveDot");
-    private static readonly FieldInfo SizeIndicatorField = AccessTools.Field(typeof(ObjectiveOverlay), "sizeIndicator");
-    private static readonly FieldInfo PointerTailField = AccessTools.Field(typeof(ObjectiveOverlay), "pointerTail");
-    private static readonly FieldInfo HiddenField = AccessTools.Field(typeof(ObjectiveOverlay), "hidden");
-    private static readonly FieldInfo OverlaysField = AccessTools.Field(typeof(ObjectiveOverlayManager), "overlays");
+    private const float LabelOffsetBelowDot = 25f;
+    private const float OverlapSeparationDistance = 30f;
+
+    private static readonly AccessTools.FieldRef<ObjectiveOverlay, Image> ObjectivePointerRef =
+        AccessTools.FieldRefAccess<ObjectiveOverlay, Image>("objectivePointer");
+    private static readonly AccessTools.FieldRef<ObjectiveOverlay, Image> ObjectiveDotRef =
+        AccessTools.FieldRefAccess<ObjectiveOverlay, Image>("objectiveDot");
+    private static readonly AccessTools.FieldRef<ObjectiveOverlay, Image> SizeIndicatorRef =
+        AccessTools.FieldRefAccess<ObjectiveOverlay, Image>("sizeIndicator");
+    private static readonly AccessTools.FieldRef<ObjectiveOverlay, bool> HiddenRef =
+        AccessTools.FieldRefAccess<ObjectiveOverlay, bool>("hidden");
+    private static readonly AccessTools.FieldRef<ObjectiveOverlayManager, List<ObjectiveOverlay>> OverlaysRef =
+        AccessTools.FieldRefAccess<ObjectiveOverlayManager, List<ObjectiveOverlay>>("overlays");
 
     [PatchPrefix(typeof(ObjectiveOverlay), nameof(ObjectiveOverlay.UpdateOverlay))]
     private static bool UpdateOverlay(ObjectiveOverlay __instance, MissionPosition.PositionResult result)
@@ -25,62 +31,58 @@ internal static class ObjectiveOverlayPatch
         if (mainCamera == null || cockpitHudCamera == null)
             return true;
 
-        var objectivePointer = ObjectivePointerField.GetValue(__instance) as Image;
-        var objectiveDot = ObjectiveDotField.GetValue(__instance) as Image;
-        var sizeIndicator = SizeIndicatorField.GetValue(__instance) as Image;
+        var objectivePointer = ObjectivePointerRef(__instance);
+        var objectiveDot = ObjectiveDotRef(__instance);
+        var sizeIndicator = SizeIndicatorRef(__instance);
         var textNoOverlap = __instance.TextNoOverlap;
         var objectiveInfo = textNoOverlap?.Text;
-        var pointerTail = PointerTailField.GetValue(__instance) as Transform;
 
-        if (objectivePointer == null || objectiveDot == null || sizeIndicator == null || textNoOverlap == null || objectiveInfo == null || pointerTail == null)
+        if (objectivePointer == null || objectiveDot == null || sizeIndicator == null || textNoOverlap == null || objectiveInfo == null)
             return true;
 
-        HiddenField.SetValue(__instance, false);
-        objectivePointer.enabled = true;
-        objectiveInfo.enabled = true;
+        HiddenRef(__instance) = false;
 
+        // Anchor each objective to its true 3D world direction on the HUD sphere rather than
+        // pinning off-axis objectives onto a ring in front of the pilot's view.
         var worldPosition = result.Position.ToLocalPosition();
-        var isOffScreen = VrHudProjectionHelper.PinToScreenEdge(worldPosition, out var hudPosition, out var arrowAngle);
-        var angleToTarget = Vector3.Angle(mainCamera.transform.forward, result.Direction);
+        var mainCameraLocal = mainCamera.transform.InverseTransformPoint(worldPosition);
+        if (mainCameraLocal.sqrMagnitude <= Mathf.Epsilon)
+            mainCameraLocal = Vector3.forward;
+
+        var hudTransform = cockpitHudCamera.transform;
+        var hudDirection = hudTransform.TransformDirection(mainCameraLocal.normalized);
+        var hudPosition = hudTransform.position + hudDirection * VrHudProjectionHelper.HudDistance;
+        var facingRotation = Quaternion.LookRotation(hudDirection, hudTransform.up);
+        var labelUp = facingRotation * Vector3.up;
 
         // Prefab roots can carry localScale.z == 0 (harmless on flat screen, causes shear/flat glyphs in VR perspective).
         EnsureNonZeroDepthScale(__instance.transform);
-        EnsureNonZeroDepthScale(objectivePointer.transform);
+        EnsureNonZeroDepthScale(objectiveDot.transform);
+        EnsureNonZeroDepthScale(sizeIndicator.transform);
 
+        objectivePointer.enabled = false;
         objectivePointer.transform.position = hudPosition;
+        objectivePointer.transform.rotation = facingRotation;
+
+        objectiveDot.enabled = true;
         objectiveDot.transform.position = hudPosition;
-
-        // Everything faces the viewer; the HUD canvas is fixed to the airframe so
-        // unrotated icons turn edge-on as the head moves.
-        var hudTransform = cockpitHudCamera.transform;
-        var hudRotation = hudTransform.rotation;
-        var hudLocalPosition = hudTransform.InverseTransformPoint(hudPosition);
-        if (!isOffScreen)
-            arrowAngle = Mathf.Atan2(hudLocalPosition.y, hudLocalPosition.x);
-        objectivePointer.transform.rotation = hudRotation * Quaternion.Euler(0f, 0f, arrowAngle * Mathf.Rad2Deg - 90f);
-        objectiveDot.transform.rotation = hudRotation;
-        sizeIndicator.enabled = !isOffScreen;
-
-        if (angleToTarget > 10f)
-        {
-            objectivePointer.enabled = true;
-            objectiveDot.enabled = false;
-            SetTextTarget(textNoOverlap, pointerTail.position, hudTransform);
-        }
-        else
-        {
-            objectivePointer.enabled = false;
-            objectiveDot.enabled = true;
-            SetTextTarget(textNoOverlap, objectiveDot.transform.position - hudTransform.up * 25f, hudTransform);
-        }
+        objectiveDot.transform.rotation = facingRotation;
 
         var range = result.Range.GetValueOrDefault();
         var invDistance = 1f / (result.Distance != 0f ? result.Distance : 0.01f);
+        sizeIndicator.enabled = true;
+        sizeIndicator.transform.position = hudPosition;
+        sizeIndicator.transform.rotation = facingRotation;
         sizeIndicator.transform.localScale = Vector3.one * (35f * range * invDistance);
         var sizeRangeFactor = range * 20f * invDistance - 0.5f;
-        sizeIndicator.transform.rotation = hudRotation;
         sizeIndicator.color = sizeIndicator.color.WithAlpha(Mathf.Clamp01(sizeRangeFactor));
-        sizeIndicator.transform.position = objectivePointer.transform.position;
+
+        var textTransform = objectiveInfo.transform;
+        var labelPosition = hudPosition - labelUp * LabelOffsetBelowDot;
+        objectiveInfo.enabled = true;
+        textTransform.position = labelPosition;
+        textTransform.rotation = facingRotation;
+        EnsureNonZeroDepthScale(textTransform);
 
         var label = result.Objective?.SavedObjective.DisplayName ?? "Waypoint";
         objectiveInfo.text = $"{label} {UnitConverter.DistanceReading(result.Distance)}";
@@ -89,38 +91,61 @@ internal static class ObjectiveOverlayPatch
         return false;
     }
 
-    // TextNoOverlap operates in 2D, so pass the target in HUD-camera-local XY.
-    private static void SetTextTarget(TextNoOverlap textNoOverlap, Vector3 hudWorldPosition, Transform hudTransform)
-    {
-        textNoOverlap.SetTarget(hudTransform.InverseTransformPoint(hudWorldPosition));
-    }
-
-    // Vanilla's StopTextOverlap assigns a 2D Vector2 directly to Text.transform.position (zeroing Z).
-    // In VR HUD space Z = 0 is the eye plane, so re-project each label back out to HudDistance,
-    // rotate it to face the viewer, and ensure a non-zero Z scale so glyphs don't render as flat boxes.
-    [PatchPostfix(typeof(ObjectiveOverlayManager), "StopTextOverlap")]
-    private static void StopTextOverlap(ObjectiveOverlayManager __instance)
+    // Vanilla StopTextOverlap operates in 2D screen space and overwrites Text.transform.position
+    // with a Vector2 (zeroing Z and dragging/flipping behind-the-viewer labels into the front view).
+    // Replace it with a minimal 3D-space separation pass that preserves each label's true world direction.
+    [PatchPrefix(typeof(ObjectiveOverlayManager), "StopTextOverlap")]
+    private static bool StopTextOverlap(ObjectiveOverlayManager __instance)
     {
         var cockpitHudCamera = APIBus.CockpitHudCamera;
-        if (cockpitHudCamera == null || OverlaysField.GetValue(__instance) is not List<ObjectiveOverlay> overlays)
-            return;
+        if (cockpitHudCamera == null)
+            return false;
 
-        const float hudDistanceSquared = VrHudProjectionHelper.HudDistance * VrHudProjectionHelper.HudDistance;
-        var hudTransform = cockpitHudCamera.transform;
-        var hudRotation = hudTransform.rotation;
-        foreach (var overlay in overlays)
+        var overlays = OverlaysRef(__instance);
+        if (overlays == null || overlays.Count < 2)
+            return false;
+
+        var hudOrigin = cockpitHudCamera.transform.position;
+        var hudUp = cockpitHudCamera.transform.up;
+        const float thresholdSq = OverlapSeparationDistance * OverlapSeparationDistance;
+
+        for (var i = 0; i < overlays.Count; i++)
         {
-            var textNoOverlap = overlay != null ? overlay.TextNoOverlap : null;
-            if (textNoOverlap?.Text == null)
+            var first = overlays[i];
+            if (first == null || HiddenRef(first))
                 continue;
 
-            var local = textNoOverlap.PreviousPosition;
-            var depth = Mathf.Sqrt(Mathf.Max(1f, hudDistanceSquared - local.sqrMagnitude));
-            var textTransform = textNoOverlap.Text.transform;
-            textTransform.position = hudTransform.TransformPoint(new Vector3(local.x, local.y, depth));
-            textTransform.rotation = hudRotation;
-            EnsureNonZeroDepthScale(textTransform);
+            var firstText = first.TextNoOverlap?.Text;
+            if (firstText == null || !firstText.enabled)
+                continue;
+
+            var firstPos = firstText.transform.position;
+            for (var j = i + 1; j < overlays.Count; j++)
+            {
+                var second = overlays[j];
+                if (second == null || HiddenRef(second))
+                    continue;
+
+                var secondText = second.TextNoOverlap?.Text;
+                if (secondText == null || !secondText.enabled)
+                    continue;
+
+                var secondPos = secondText.transform.position;
+                if ((secondPos - firstPos).sqrMagnitude >= thresholdSq)
+                    continue;
+
+                var dir = (secondPos - hudOrigin).normalized;
+                if (dir.sqrMagnitude <= Mathf.Epsilon)
+                    continue;
+
+                var facing = Quaternion.LookRotation(dir, hudUp);
+                var nudged = secondPos - (facing * Vector3.up) * OverlapSeparationDistance;
+                secondText.transform.position = hudOrigin + (nudged - hudOrigin).normalized * VrHudProjectionHelper.HudDistance;
+                secondText.transform.rotation = facing;
+            }
         }
+
+        return false;
     }
 
     private static void EnsureNonZeroDepthScale(Transform transform)
