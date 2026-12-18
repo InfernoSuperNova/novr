@@ -183,8 +183,8 @@ public class ModConfiguration
             "URP Render Scale",
             1.0f,
             new ConfigDescription(
-                "URP internal render resolution scale (0.5 to 1.5; scales OpenXR eye render targets directly for extra GPU headroom in VR). Applies immediately.",
-                new AcceptableValueRange<float>(0.5f, 1.5f)));
+                "URP internal render resolution scale (0.5 to 1.2; scales OpenXR eye render targets directly for extra GPU headroom in VR). Applies immediately.",
+                new AcceptableValueRange<float>(0.5f, 1.2f)));
 
         SavePositionTrigger.SettingChanged += (_, _) =>
         {

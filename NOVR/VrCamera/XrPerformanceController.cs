@@ -33,7 +33,7 @@ public sealed class XrPerformanceController : MonoBehaviour
 
     private UniversalRenderPipelineAsset? _appliedUrpAsset;
     private float _defaultRenderScale = 1.0f;
-    private float _lastMfdRenderTime = float.NegativeInfinity;
+    private float _nextMfdRenderTime = float.NegativeInfinity;
 
     private readonly Dictionary<int, CameraRole> _cameraRoles = new();
     private readonly Dictionary<Camera, (UniversalAdditionalCameraData? uacd, bool renderShadows, bool allowMsaa)> _targetCameraDefaults = new();
@@ -98,14 +98,18 @@ public sealed class XrPerformanceController : MonoBehaviour
             return;
 
         // Use unscaledTime so MFDs never freeze when paused (timeScale == 0) or slow-mo.
+        // Deadline accumulator averages the exact 30/20 Hz cadence at any headset refresh rate
+        // (72/80/90/120 Hz) instead of rounding down to whole headset frames.
         var now = Time.unscaledTime;
-        if (now < _lastMfdRenderTime)
-            _lastMfdRenderTime = float.NegativeInfinity;
-
         var interval = hasTargetCam ? TargetCamIntervalSeconds : TacScreenIntervalSeconds;
-        if (now - _lastMfdRenderTime >= interval)
+        if (now + interval < _nextMfdRenderTime)
+            _nextMfdRenderTime = float.NegativeInfinity;
+
+        if (now >= _nextMfdRenderTime)
         {
-            _lastMfdRenderTime = now;
+            _nextMfdRenderTime += interval;
+            if (_nextMfdRenderTime <= now)
+                _nextMfdRenderTime = now + interval;
             return;
         }
 
@@ -244,7 +248,7 @@ public sealed class XrPerformanceController : MonoBehaviour
 
         try
         {
-            var requestedScale = Mathf.Clamp(cfg.RenderScale.Value, 0.5f, 1.5f);
+            var requestedScale = Mathf.Clamp(cfg.RenderScale.Value, 0.5f, 1.2f);
             var desiredScale = Mathf.Approximately(requestedScale, 1.0f) ? _defaultRenderScale : requestedScale;
             if (!Mathf.Approximately(urpAsset.renderScale, desiredScale))
                 urpAsset.renderScale = desiredScale;
