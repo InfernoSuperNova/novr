@@ -98,7 +98,9 @@ internal static class XRMirrorViewPatch
         var renderingToBackBuffer = targetRt == null &&
                                     camera.cameraType != CameraType.SceneView &&
                                     camera.cameraType != CameraType.Preview;
-        var flipY = SystemInfo.graphicsUVStartsAtTop && renderingToBackBuffer;
+        // Match Unity's XRMirrorView.RenderMirrorView polarity: flip only when
+        // rendering into an offscreen targetTexture/SceneView/Preview, not the backbuffer.
+        var flipY = !renderingToBackBuffer;
 
         using (new ProfilingScope(cmd, MirrorProfilerSampler))
         {
