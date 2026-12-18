@@ -3,6 +3,7 @@ using System.Reflection;
 using HarmonyLib;
 using NOVR.PatchHelper;
 using NOVR.VrUi.HarmonyPatches;
+using NuclearOption.PhysicalHUD;
 using UnityEngine;
 
 namespace NOVR.Patches.HUD;
@@ -27,6 +28,9 @@ internal static class AirbaseOverlayPatch
         var mainCamera = APIBus.MainCamera;
         var cockpitHudCamera = APIBus.CockpitHudCamera;
         if (aircraft == null || mainCamera == null || cockpitHudCamera == null)
+            return;
+
+        if (SceneSingleton<HUDModeManager>.i != null && SceneSingleton<HUDModeManager>.i.IsPhysical3D)
             return;
 
         __instance.transform.rotation = cockpitHudCamera.transform.rotation;
@@ -127,21 +131,30 @@ internal static class AirbaseOverlayPatch
         var glideslope = GlideslopeField.GetValue(overlay) as Behaviour;
         var glideslopeAimPoint = GlideslopeAimPointField.GetValue(overlay) as Behaviour;
         var cockpitHudCamera = APIBus.CockpitHudCamera;
-        if (!runwayUsage.HasValue || runwayUsage.Value.Runway == null || glideslope == null || glideslopeAimPoint == null ||
-            cockpitHudCamera == null || !glideslope.enabled)
+        if (glideslope == null || glideslopeAimPoint == null || cockpitHudCamera == null)
             return;
 
-        var runwayEndPosition = runwayUsage.Value.GetEnd().position;
-        var distanceToRunwayEnd = FastMath.Distance(aircraft.transform.position, runwayEndPosition);
+        // Mirror vanilla's visibility rules instead of trusting glideslope.enabled, which
+        // vanilla computes from a flat-screen projection that does not match the VR HUD.
+        if (!runwayUsage.HasValue || runwayUsage.Value.Runway == null || !aircraft.gearDeployed || aircraft.radarAlt < 1.0f)
+        {
+            glideslope.enabled = false;
+            glideslopeAimPoint.enabled = false;
+            return;
+        }
+
+        // Anchor on the touchdown point near the approach end (matching vanilla DrawGlideslope).
+        var touchdownPosition = runwayUsage.Value.GetTouchdownPoint().ToLocalPosition();
+        var distanceToTouchdown = FastMath.Distance(aircraft.transform.position, touchdownPosition);
         var runwayVelocity = runwayUsage.Value.Runway.GetVelocity();
-        var closingSpeed = Vector3.Dot(aircraft.rb.linearVelocity - runwayVelocity, (runwayEndPosition - aircraft.transform.position).normalized);
-        var timeToRunwayEnd = distanceToRunwayEnd / closingSpeed;
+        var closingSpeed = Vector3.Dot(aircraft.rb.linearVelocity - runwayVelocity, (touchdownPosition - aircraft.transform.position).normalized);
+        var timeToTouchdown = closingSpeed != 0f ? distanceToTouchdown / closingSpeed : 0f;
         var aimPointWorldPosition = runwayUsage.Value.GetGlideslopeAimpoint(
             aircraft,
-            distanceToRunwayEnd * 0.9f,
-            timeToRunwayEnd * 0.9f);
+            distanceToTouchdown * 0.9f,
+            timeToTouchdown * 0.9f);
 
-        if (!VrHudProjectionHelper.TryProjectToCockpitHud(runwayEndPosition, out var runwayEndHudPosition) ||
+        if (!VrHudProjectionHelper.TryProjectToCockpitHud(touchdownPosition, out var touchdownHudPosition) ||
             !VrHudProjectionHelper.TryProjectToCockpitHud(aimPointWorldPosition, out var aimPointHudPosition))
         {
             glideslope.enabled = false;
@@ -149,7 +162,9 @@ internal static class AirbaseOverlayPatch
             return;
         }
 
-        VrHudProjectionHelper.SetVerticalLine(glideslope.transform, runwayEndHudPosition, aimPointHudPosition, cockpitHudCamera, -8.0f);
+        glideslope.enabled = true;
+        glideslopeAimPoint.enabled = true;
+        VrHudProjectionHelper.SetVerticalLine(glideslope.transform, touchdownHudPosition, aimPointHudPosition, cockpitHudCamera, -8.0f);
         glideslopeAimPoint.transform.position = aimPointHudPosition;
         glideslopeAimPoint.transform.rotation = cockpitHudCamera.transform.rotation;
     }
