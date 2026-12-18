@@ -119,14 +119,17 @@ public class NativeVrUiRoot : NOVRBehaviour
 
         if (!IsNativeMenuUiEnabled)
         {
-            RestoreOriginalMainCanvas();
+            // Keep MainCanvas suppressed while Rewired's ControlMapper is open in stock UI
+            // mode too so underlying menu/settings text never overlaps the bindings menu.
+            var controlMapperOpenInStock = IsControlMapperOpen();
+            SuppressOriginalMainCanvas(controlMapperOpenInStock);
             if (_root != null)
             {
                 _root.SetActive(false);
             }
             _menuEnvironment?.Hide();
             ClearNativeCursorProjectionReference();
-            SetUtilityWidgetMode(ShouldShowStockNativeUiToggle()
+            SetUtilityWidgetMode(ShouldShowStockNativeUiToggle() && !controlMapperOpenInStock
                 ? UtilityWidgetMode.EnableNativeUi
                 : UtilityWidgetMode.Hidden);
             return;
@@ -224,7 +227,8 @@ public class NativeVrUiRoot : NOVRBehaviour
             _menuEnvironment?.UpdateEnvironment(_root.transform, shouldShowNativeEnvironment);
         }
 
-        SuppressOriginalMainCanvas(shouldShowNativeUi);
+        // Keep the original menu hidden while Rewired's bindings menu is open over native settings.
+        SuppressOriginalMainCanvas(shouldShowNativeUi || controlMapperOpen);
     }
 
     protected override void OnSettingChanged()

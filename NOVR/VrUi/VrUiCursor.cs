@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -109,8 +110,22 @@ public class VrUiCursor: NOVRBehaviour
     private bool _hasLastControllerRay;
 
     // Direct pointer event state
+    private static readonly PropertyInfo? ScrollWheelDeltaPerTickProperty =
+        typeof(InputSystem).GetProperty("scrollWheelDeltaPerTick", BindingFlags.Static | BindingFlags.NonPublic);
     private PointerEventData? _pointerEventData;
+    private BaseEventData? _selectedEventData;
+    private EventSystem? _selectedEventDataOwner;
+
+    private static float GetScrollWheelDeltaPerTick()
+    {
+        if (ScrollWheelDeltaPerTickProperty?.GetValue(null) is float delta && delta > 0f)
+            return delta;
+        return 1f;
+    }
     private GameObject? _hovered;
+    private global::MapIcon? _hoveredMapIcon;
+    private float _lastMapHoverCheck;
+    private const float MapHoverInterval = 0.1f;
     private GameObject? _pointerPress;
     private GameObject? _pointerDrag;
     private bool _dragging;
@@ -119,8 +134,8 @@ public class VrUiCursor: NOVRBehaviour
     private readonly List<RaycastResult> _raycastResults = new();
     private readonly List<GraphicRaycaster> _raycasterBuffer = new();
 
-    // Standard UI input module references — disabled normally, re-enabled when the
-    // original game's control mapper (non-VR screen) is open so mouse clicks work.
+    // Standard UI input module references — kept disabled so desktop input modules never
+    // double-process clicks alongside the VR cursor (including on the VR ControlMapper canvas).
     private StandaloneInputModule? _standaloneInputModule;
     private UnityEngine.InputSystem.UI.InputSystemUIInputModule? _inputSystemUIInputModule;
 
@@ -197,10 +212,14 @@ public class VrUiCursor: NOVRBehaviour
 
     private void Update()
     {
+        SendUpdateToSelectedObject();
+
         if (!Application.isFocused)
         {
             if (_cursor != null && _cursor.activeSelf)
                 _cursor.SetActive(false);
+            ClearMapHover();
+            ClearPointerHover();
             return;
         }
 
@@ -284,7 +303,13 @@ public class VrUiCursor: NOVRBehaviour
                     _feedProjM02 = p.m02; _feedProjM12 = p.m12;
                 }
 
-                FirePointerEvents(screenPoint, _triggerIsPressed);
+                FirePointerEvents(screenPoint, _triggerIsPressed, Vector2.zero);
+                UpdateMapHover();
+            }
+            else
+            {
+                ClearMapHover();
+                ClearPointerHover();
             }
 
             UpdateCursorAnimation(triggerDownThisFrame, _triggerIsPressed);
@@ -303,6 +328,8 @@ public class VrUiCursor: NOVRBehaviour
             {
                 if (_cursor != null)
                     _cursor.SetActive(false);
+                ClearMapHover();
+                ClearPointerHover();
                 return;
             }
 
@@ -325,7 +352,13 @@ public class VrUiCursor: NOVRBehaviour
                     _feedProjM00 = p.m00; _feedProjM11 = p.m11;
                     _feedProjM02 = p.m02; _feedProjM12 = p.m12;
                 }
-                FirePointerEvents(screenPoint, realMouse.leftButton.isPressed);
+                FirePointerEvents(screenPoint, realMouse.leftButton.isPressed, realMouse.scroll.ReadValue());
+                UpdateMapHover();
+            }
+            else
+            {
+                ClearMapHover();
+                ClearPointerHover();
             }
 
             UpdateCursorAnimation(realMouse.leftButton.wasPressedThisFrame, realMouse.leftButton.isPressed);
@@ -335,6 +368,32 @@ public class VrUiCursor: NOVRBehaviour
                 ForwardMapClickIfNeeded();
             }
         }
+    }
+
+    // Standard UI input modules normally dispatch updateSelectedHandler each frame,
+    // which is where TMP_InputField / InputField reads keyboard input. Because NOVR
+    // disables those modules in VR, forward updateSelectedHandler directly unless a
+    // standard module is currently enabled (e.g. while ControlMapper is open).
+    private void SendUpdateToSelectedObject()
+    {
+        if ((_standaloneInputModule != null && _standaloneInputModule.enabled) ||
+            (_inputSystemUIInputModule != null && _inputSystemUIInputModule.enabled))
+            return;
+
+        var eventSystem = EventSystem.current;
+        if (eventSystem == null) return;
+
+        var selected = eventSystem.currentSelectedGameObject;
+        if (selected == null) return;
+
+        if (_selectedEventData == null || !ReferenceEquals(_selectedEventDataOwner, eventSystem))
+        {
+            _selectedEventData = new BaseEventData(eventSystem);
+            _selectedEventDataOwner = eventSystem;
+        }
+
+        _selectedEventData.Reset();
+        ExecuteEvents.Execute(selected, _selectedEventData, ExecuteEvents.updateSelectedHandler);
     }
 
     private void CheckModeToggleRequests()
@@ -372,12 +431,19 @@ public class VrUiCursor: NOVRBehaviour
         }
     }
 
-    private void FirePointerEvents(Vector2 screenPoint, bool isLeftDown)
+    private void FirePointerEvents(Vector2 screenPoint, bool isLeftDown, Vector2 scroll)
     {
         var es = EventSystem.current;
         if (es == null) return;
 
-        if (_activeCanvas == null || !_hasActiveCanvas) return;
+        if (_activeCanvas == null || !_hasActiveCanvas)
+        {
+            ClearPointerHover();
+            return;
+        }
+
+        if (_hovered != null && !_hovered.activeInHierarchy)
+            ClearPointerHover();
 
         var ped = _pointerEventData;
         if (ped == null)
@@ -438,12 +504,35 @@ public class VrUiCursor: NOVRBehaviour
             }
         }
 
+        // Dispatch pointer move from the raw hit graphic so IPointerMoveHandler tooltips
+        // (e.g. ShowHoverText on ConvoyPurchaseOption, AircraftInventoryMenu, warheadsHoverText)
+        // position immediately on enter and track the VR cursor.
+        if (_raycastResults.Count > 0)
+        {
+            ExecuteEvents.ExecuteHierarchy(_raycastResults[0].gameObject, ped, ExecuteEvents.pointerMoveHandler);
+        }
+
         _cursorOverInteractive = false;
         if (current != null)
         {
             var selectable = current.GetComponent<Selectable>();
             if (selectable != null)
                 _cursorOverInteractive = true;
+        }
+
+        // Mouse wheel scrolling for long lists (bindings, settings). Normalize by InputSystem's
+        // scrollWheelDeltaPerTick (1 under Unity 6 UniformAcrossAllPlatforms, 120 under legacy
+        // Windows NonUniform) so UI ScrollRect handlers always receive ~1 per notch. Dispatch from
+        // the raw raycast hit so hovering margins inside a TMP_Dropdown list scrolls its ScrollRect.
+        if (scroll != Vector2.zero)
+        {
+            var scrollTarget = _raycastResults.Count > 0 ? _raycastResults[0].gameObject : current;
+            if (scrollTarget != null)
+            {
+                ped.scrollDelta = scroll / GetScrollWheelDeltaPerTick();
+                ExecuteEvents.ExecuteHierarchy(scrollTarget, ped, ExecuteEvents.scrollHandler);
+                ped.scrollDelta = Vector2.zero;
+            }
         }
 
         // Click & drag handling
@@ -517,6 +606,18 @@ public class VrUiCursor: NOVRBehaviour
     }
 
     // Takes over dragging for controls that opt out of the drag threshold (sliders, scrollbars).
+    private void ClearPointerHover()
+    {
+        if (_hovered == null) return;
+        var previous = _hovered;
+        _hovered = null;
+        _cursorOverInteractive = false;
+
+        var ped = _pointerEventData;
+        if (ped != null)
+            ExecuteEvents.ExecuteHierarchy(previous, ped, ExecuteEvents.pointerExitHandler);
+    }
+
     private void BeginPotentialDrag(GameObject pressed, PointerEventData ped, Vector2 screenPoint)
     {
         _pointerDrag = null;
@@ -598,15 +699,10 @@ public class VrUiCursor: NOVRBehaviour
 
     private void UpdateStandardUIModuleState()
     {
-        if (_standaloneInputModule == null && _inputSystemUIInputModule == null)
-            return;
-
-        var controlMapperOpen = GameManager.controlMapper != null && GameManager.controlMapper.isOpen;
-
-        if (_standaloneInputModule != null)
-            _standaloneInputModule.enabled = controlMapperOpen;
-        if (_inputSystemUIInputModule != null)
-            _inputSystemUIInputModule.enabled = controlMapperOpen;
+        if (_standaloneInputModule != null && _standaloneInputModule.enabled)
+            _standaloneInputModule.enabled = false;
+        if (_inputSystemUIInputModule != null && _inputSystemUIInputModule.enabled)
+            _inputSystemUIInputModule.enabled = false;
     }
 
     private void UpdateCursorAngles()
@@ -863,28 +959,84 @@ public class VrUiCursor: NOVRBehaviour
 
     public void ForwardMapClickIfNeeded()
     {
-        if (_activeCanvas == null || !_hasActiveCanvas) return;
-        if (_activeCanvas.name != "MapCanvas") return;
+        if (FindMapUnderCursor(out var closest) == null) return;
+        if (closest != null)
+            closest.ClickIcon(global::MapIcon.ClickSource.Mouse);
+    }
 
-        var dynamicMap = Object.FindObjectOfType<global::DynamicMap>();
-        if (dynamicMap == null) return;
+    // MapIcon implements IPointerEnterHandler/IPointerExitHandler and drives
+    // DynamicMap's tooltip from them, but those never fire reliably for the VR
+    // cursor because icon raycastTarget state doesn't track map-view visibility.
+    // Drive DisplayTooltip/HideTooltip directly off the closest-icon lookup used
+    // by clicks (sampled at 10Hz; MapToolTip refreshes itself at 0.2s anyway).
+    private void UpdateMapHover()
+    {
+        if (Time.unscaledTime < _lastMapHoverCheck + MapHoverInterval) return;
+        _lastMapHoverCheck = Time.unscaledTime;
+
+        var dynamicMap = FindMapUnderCursor(out var closest);
+        if (dynamicMap == null)
+        {
+            ClearMapHover();
+            return;
+        }
+
+        if (ReferenceEquals(closest, _hoveredMapIcon)) return;
+        _hoveredMapIcon = closest;
+
+        if (closest != null)
+            dynamicMap.DisplayTooltip(closest);
+        else
+            dynamicMap.HideTooltip();
+    }
+
+    private void ClearMapHover()
+    {
+        if (ReferenceEquals(_hoveredMapIcon, null)) return;
+        _hoveredMapIcon = null;
+
+        var dynamicMap = SceneSingleton<global::DynamicMap>.i;
+        if (dynamicMap != null)
+            dynamicMap.HideTooltip();
+    }
+
+    // Returns the active DynamicMap when the cursor is on the maximized map canvas, plus the
+    // nearest visible MapIcon inside the map viewport within MapClickMaxRadius (null when none
+    // is close enough or cursor is outside the viewport). A non-null map with a null icon means
+    // "on the map canvas, over no icon" so UpdateMapHover hides any stale tooltip.
+    private global::DynamicMap? FindMapUnderCursor(out global::MapIcon? closest)
+    {
+        closest = null;
+        if (_activeCanvas == null || !_hasActiveCanvas) return null;
+
+        var dynamicMap = SceneSingleton<global::DynamicMap>.i;
+        if (dynamicMap == null || !global::DynamicMap.mapMaximized) return null;
+
+        var mapRootCanvas = dynamicMap.maximizedMapCanvas != null
+            ? dynamicMap.maximizedMapCanvas.rootCanvas
+            : dynamicMap.GetComponentInParent<Canvas>()?.rootCanvas;
+        if (mapRootCanvas == null || _activeCanvas.rootCanvas != mapRootCanvas) return null;
 
         var mapImage = dynamicMap.mapImage;
-        if (mapImage == null) return;
+        if (mapImage == null) return dynamicMap;
         var mapImageRect = mapImage.GetComponent<RectTransform>();
-        if (mapImageRect == null) return;
+        if (mapImageRect == null) return dynamicMap;
 
         var rectSize = mapImageRect.rect.size;
-        if (rectSize.x < 1f || rectSize.y < 1f) return;
+        if (rectSize.x < 1f || rectSize.y < 1f) return dynamicMap;
 
         var camera = APIBus.CockpitHudCamera;
-        if (camera == null) return;
+        if (camera == null) return dynamicMap;
 
+        var mapViewport = dynamicMap.mapBackground != null ? dynamicMap.mapBackground.rectTransform : null;
         var cursorScreenPoint = GetScreenPoint();
+        if (mapViewport != null && !RectTransformUtility.RectangleContainsScreenPoint(mapViewport, cursorScreenPoint, camera))
+            return dynamicMap;
+
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
                 mapImageRect, cursorScreenPoint, camera, out var cursorLocal))
         {
-            return;
+            return dynamicMap;
         }
 
         var cursorNorm = new Vector2(cursorLocal.x / rectSize.x, cursorLocal.y / rectSize.y);
@@ -893,15 +1045,20 @@ public class VrUiCursor: NOVRBehaviour
             : 0.05f;
         float maxRadiusSqr = maxRadius * maxRadius;
 
-        var icons = UnityEngine.Object.FindObjectsOfType<global::MapIcon>();
-        global::MapIcon? closest = null;
-        float closestSqr = float.MaxValue;
+        var icons = Object.FindObjectsByType<global::MapIcon>(FindObjectsSortMode.None);
+        global::MapIcon? best = null;
+        float bestSqr = float.MaxValue;
 
         foreach (var icon in icons)
         {
             if (icon == null || !icon.gameObject.activeInHierarchy) continue;
+            if (icon.iconImage != null && !icon.iconImage.enabled) continue;
 
-            Vector2 iconScreenPoint = camera.WorldToScreenPoint(icon.transform.position);
+            var iconScreenPoint = camera.WorldToScreenPoint(icon.transform.position);
+            if (iconScreenPoint.z <= 0f) continue;
+            if (mapViewport != null && !RectTransformUtility.RectangleContainsScreenPoint(mapViewport, (Vector2)iconScreenPoint, camera))
+                continue;
+
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
                     mapImageRect, iconScreenPoint, camera, out var iconLocal))
             {
@@ -911,14 +1068,16 @@ public class VrUiCursor: NOVRBehaviour
             var iconNorm = new Vector2(iconLocal.x / rectSize.x, iconLocal.y / rectSize.y);
             float sqr = (iconNorm - cursorNorm).sqrMagnitude;
 
-            if (sqr < closestSqr)
+            if (sqr < bestSqr)
             {
-                closestSqr = sqr;
-                closest = icon;
+                bestSqr = sqr;
+                best = icon;
             }
         }
 
-        if (closest != null && closestSqr <= maxRadiusSqr)
-            closest.ClickIcon(global::MapIcon.ClickSource.Mouse);
+        if (best != null && bestSqr <= maxRadiusSqr)
+            closest = best;
+
+        return dynamicMap;
     }
 }

@@ -25,7 +25,7 @@ public class UIRenderedCanvasBehavior : MonoBehaviour
             VrCanvasHitTester.Unregister(canvas);
     }
 
-    private void Initialize()
+    protected void Initialize()
     {
         if (!ShouldInitializeCanvas) return;
         if (_initialized) return;
@@ -51,6 +51,19 @@ public class UIRenderedCanvasBehavior : MonoBehaviour
         Debug.Log($"{GetType().Name}: Set canvas world camera of {canvas.gameObject.name}. Is currently:  {canvas.worldCamera}");
 
         VrCanvasHitTester.Register(canvas);
+    }
+
+    // Re-applies the VR UI layer and RectMask2D conversion whenever dynamic children are added
+    // after initial canvas setup (e.g. popup items, ControlMapper rows/popups).
+    protected bool AdoptDynamicChildren(ref int adoptedHierarchyCount)
+    {
+        var hierarchyCount = transform.hierarchyCount;
+        if (hierarchyCount == adoptedHierarchyCount) return false;
+        adoptedHierarchyCount = hierarchyCount;
+
+        ApplyVrUiLayerRecursive(transform);
+        MaskHelper.ReplaceStencilMasksWithRectMasks(transform);
+        return true;
     }
     
     
