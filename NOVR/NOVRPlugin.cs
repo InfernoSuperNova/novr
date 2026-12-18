@@ -47,7 +47,7 @@ public class NOVRPlugin : BaseUnityPlugin
 
     private void TrackingAcquired(XRNodeState obj)
     {
-        NOVRHeadsetData.CalibrateTranslation();
+        NOVRHeadsetData.CalibrateTranslationIfNeeded();
     }
      
     private void Awake()
