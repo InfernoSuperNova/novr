@@ -33,6 +33,7 @@ public class ModConfiguration
     public readonly ConfigEntry<bool> SavePositionTrigger;
     public readonly ConfigEntry<float> MapClickMaxRadius;
     public readonly ConfigEntry<float> HudMinimapOpacity;
+    public readonly ConfigEntry<float> RenderScale;
 
     private readonly Dictionary<string, (ConfigEntry<float> Forward, ConfigEntry<float> Right)> _perPlaneEntries = new();
 
@@ -176,6 +177,14 @@ public class ModConfiguration
             1.0f,
             "Opacity of the in-cockpit minimap (the small map in the HUD, not the full clickable map). " +
             "1.0 is fully opaque, 0.0 hides it completely. Applies only when the minimap is shown; the full map view is unaffected.");
+
+        RenderScale = config.Bind(
+            "Performance",
+            "URP Render Scale",
+            1.0f,
+            new ConfigDescription(
+                "URP internal render resolution scale (0.5 to 1.5; scales OpenXR eye render targets directly for extra GPU headroom in VR). Applies immediately.",
+                new AcceptableValueRange<float>(0.5f, 1.5f)));
 
         SavePositionTrigger.SettingChanged += (_, _) =>
         {

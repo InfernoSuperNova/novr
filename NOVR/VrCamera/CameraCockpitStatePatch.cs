@@ -1,4 +1,3 @@
-using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.XR;
@@ -10,15 +9,16 @@ public class CameraCockpitStatePatch
     [HarmonyPatch(typeof(CameraCockpitState), "UpdateState")]
     private static class UpdateStatePatch
     {
-        private static readonly FieldInfo PanViewField = AccessTools.Field(typeof(CameraCockpitState), "panView");
-        private static readonly FieldInfo TiltViewField = AccessTools.Field(typeof(CameraCockpitState), "tiltView");
-        
-        
+        private static readonly AccessTools.FieldRef<CameraCockpitState, float> PanViewRef =
+            AccessTools.FieldRefAccess<CameraCockpitState, float>("panView");
+        private static readonly AccessTools.FieldRef<CameraCockpitState, float> TiltViewRef =
+            AccessTools.FieldRefAccess<CameraCockpitState, float>("tiltView");
+
         [HarmonyPostfix]
         private static void Postfix(CameraCockpitState __instance, CameraStateManager cam)
         {
-            PanViewField.SetValue(__instance, 0.0f);
-            TiltViewField.SetValue(__instance, 0.0f);
+            PanViewRef(__instance) = 0.0f;
+            TiltViewRef(__instance) = 0.0f;
 
             // Prevent Nuclear Option 0.35 HeadTrackerManager (TrackIR/Tobii/OpenTrack) from
             // applying head offsets onto the parent CameraStateManager transform on top of VR.

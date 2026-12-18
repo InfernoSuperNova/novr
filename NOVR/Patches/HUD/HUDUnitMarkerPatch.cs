@@ -1,32 +1,43 @@
-using System.Reflection;
 using HarmonyLib;
 using NOVR.PatchHelper;
 using NOVR.VrUi.HarmonyPatches;
 using NuclearOption.UIStyleSystem;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace NOVR.Patches.HUD;
 
 // Ensures our hud markers are in our VR UI camera's space
 internal static class HUDUnitMarkerPatch
 {
-    private static readonly FieldInfo HiddenField = AccessTools.Field(typeof(global::HUDUnitMarker), "hidden");
-    private static readonly FieldInfo TransformField = AccessTools.Field(typeof(global::HUDUnitMarker), "_transform");
-    private static readonly FieldInfo IconField = AccessTools.Field(typeof(global::HUDUnitMarker), "icon");
-    private static readonly FieldInfo TimeCreatedField = AccessTools.Field(typeof(global::HUDUnitMarker), "timeCreated");
-    private static readonly FieldInfo ColorField = AccessTools.Field(typeof(global::HUDUnitMarker), "color");
-    private static readonly FieldInfo FlashingField = AccessTools.Field(typeof(global::HUDUnitMarker), "flashing");
-    private static readonly FieldInfo TargetArrowField = AccessTools.Field(typeof(global::CombatHUD), "targetArrow");
-    private static readonly FieldInfo TargetArrowTailField = AccessTools.Field(typeof(global::CombatHUD), "targetArrowTail");
-    private static readonly FieldInfo TargetTextField = AccessTools.Field(typeof(global::CombatHUD), "targetText");
-    private static readonly FieldInfo TargetInfoField = AccessTools.Field(typeof(global::CombatHUD), "targetInfo");
+    private static readonly AccessTools.FieldRef<global::HUDUnitMarker, bool> HiddenRef =
+        AccessTools.FieldRefAccess<global::HUDUnitMarker, bool>("hidden");
+    private static readonly AccessTools.FieldRef<global::HUDUnitMarker, Transform> TransformRef =
+        AccessTools.FieldRefAccess<global::HUDUnitMarker, Transform>("_transform");
+    private static readonly AccessTools.FieldRef<global::HUDUnitMarker, Sprite> IconRef =
+        AccessTools.FieldRefAccess<global::HUDUnitMarker, Sprite>("icon");
+    private static readonly AccessTools.FieldRef<global::HUDUnitMarker, float> TimeCreatedRef =
+        AccessTools.FieldRefAccess<global::HUDUnitMarker, float>("timeCreated");
+    private static readonly AccessTools.FieldRef<global::HUDUnitMarker, Color> ColorRef =
+        AccessTools.FieldRefAccess<global::HUDUnitMarker, Color>("color");
+    private static readonly AccessTools.FieldRef<global::HUDUnitMarker, bool> FlashingRef =
+        AccessTools.FieldRefAccess<global::HUDUnitMarker, bool>("flashing");
+    private static readonly AccessTools.FieldRef<global::CombatHUD, Image> TargetArrowRef =
+        AccessTools.FieldRefAccess<global::CombatHUD, Image>("targetArrow");
+    private static readonly AccessTools.FieldRef<global::CombatHUD, Transform> TargetArrowTailRef =
+        AccessTools.FieldRefAccess<global::CombatHUD, Transform>("targetArrowTail");
+    private static readonly AccessTools.FieldRef<global::CombatHUD, TextMeshProUGUI> TargetTextRef =
+        AccessTools.FieldRefAccess<global::CombatHUD, TextMeshProUGUI>("targetText");
+    private static readonly AccessTools.FieldRef<global::CombatHUD, TextMeshProUGUI> TargetInfoRef =
+        AccessTools.FieldRefAccess<global::CombatHUD, TextMeshProUGUI>("targetInfo");
 
-    private static bool GetHidden(global::HUDUnitMarker marker) => (bool)HiddenField.GetValue(marker);
-    private static Transform GetTransform(global::HUDUnitMarker marker) => (Transform)TransformField.GetValue(marker);
-    private static Sprite GetIcon(global::HUDUnitMarker marker) => (Sprite)IconField.GetValue(marker);
-    private static float GetTimeCreated(global::HUDUnitMarker marker) => (float)TimeCreatedField.GetValue(marker);
-    private static Color GetColor(global::HUDUnitMarker marker) => (Color)ColorField.GetValue(marker);
-    private static bool GetFlashing(global::HUDUnitMarker marker) => (bool)FlashingField.GetValue(marker);
+    private static bool GetHidden(global::HUDUnitMarker marker) => HiddenRef(marker);
+    private static Transform GetTransform(global::HUDUnitMarker marker) => TransformRef(marker);
+    private static Sprite GetIcon(global::HUDUnitMarker marker) => IconRef(marker);
+    private static float GetTimeCreated(global::HUDUnitMarker marker) => TimeCreatedRef(marker);
+    private static Color GetColor(global::HUDUnitMarker marker) => ColorRef(marker);
+    private static bool GetFlashing(global::HUDUnitMarker marker) => FlashingRef(marker);
 
     [PatchPrefix(typeof(global::HUDUnitMarker), nameof(global::HUDUnitMarker.UpdatePosition))]
     private static bool UpdatePosition(
@@ -43,7 +54,8 @@ internal static class HUDUnitMarkerPatch
         var markerTransform = GetTransform(__instance);
         markerTransform.rotation = cockpitHudCamera.transform.rotation;
 
-        var targetInfo = TargetInfoField.GetValue(SceneSingleton<CombatHUD>.i) as Component;
+        var combatHud = SceneSingleton<CombatHUD>.i;
+        var targetInfo = combatHud != null ? TargetInfoRef(combatHud) : null;
         if (targetInfo != null)
             targetInfo.transform.rotation = cockpitHudCamera.transform.rotation;
 
@@ -135,9 +147,9 @@ internal static class HUDUnitMarkerPatch
         Vector3 up,
         Component screenSpaceCamera)
     {
-        var targetArrow = TargetArrowField.GetValue(instance) as Behaviour;
-        var targetArrowTail = TargetArrowTailField.GetValue(instance) as Transform;
-        var targetText = TargetTextField.GetValue(instance) as Behaviour;
+        var targetArrow = TargetArrowRef(instance);
+        var targetArrowTail = TargetArrowTailRef(instance);
+        var targetText = TargetTextRef(instance);
         if (targetArrow == null || targetArrowTail == null || targetText == null)
             return;
 

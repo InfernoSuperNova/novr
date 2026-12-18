@@ -1,7 +1,7 @@
-using System.Reflection;
 using HarmonyLib;
 using NOVR.PatchHelper;
 using NOVR.VrUi.HarmonyPatches;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -9,15 +9,24 @@ namespace NOVR.Patches.HUD;
 
 internal static class HUDBombingStatePatch
 {
-    private static readonly FieldInfo AlignmentBarField = AccessTools.Field(typeof(HUDBombingState), "alignmentBar");
-    private static readonly FieldInfo CcipPipperField = AccessTools.Field(typeof(HUDBombingState), "ccipPipper");
-    private static readonly FieldInfo CcipLineField = AccessTools.Field(typeof(HUDBombingState), "ccipLine");
-    private static readonly FieldInfo CcipFallTimeField = AccessTools.Field(typeof(HUDBombingState), "ccipFallTime");
-    private static readonly FieldInfo CcrpFallTimeField = AccessTools.Field(typeof(HUDBombingState), "ccrpFallTime");
-    private static readonly FieldInfo DropCountdownField = AccessTools.Field(typeof(HUDBombingState), "dropCountdown");
-    private static readonly FieldInfo CcrpCircleField = AccessTools.Field(typeof(HUDBombingState), "ccrpCircle");
-    private static readonly FieldInfo AverageTargetPositionField = AccessTools.Field(typeof(HUDBombingState), "averageTargetPosition");
-    private static readonly FieldInfo CcipImpactPointSmoothedField = AccessTools.Field(typeof(HUDBombingState), "ccipImpactPointSmoothed");
+    private static readonly AccessTools.FieldRef<HUDBombingState, Image> AlignmentBarRef =
+        AccessTools.FieldRefAccess<HUDBombingState, Image>("alignmentBar");
+    private static readonly AccessTools.FieldRef<HUDBombingState, Image> CcipPipperRef =
+        AccessTools.FieldRefAccess<HUDBombingState, Image>("ccipPipper");
+    private static readonly AccessTools.FieldRef<HUDBombingState, Image> CcipLineRef =
+        AccessTools.FieldRefAccess<HUDBombingState, Image>("ccipLine");
+    private static readonly AccessTools.FieldRef<HUDBombingState, TextMeshProUGUI> CcipFallTimeRef =
+        AccessTools.FieldRefAccess<HUDBombingState, TextMeshProUGUI>("ccipFallTime");
+    private static readonly AccessTools.FieldRef<HUDBombingState, TextMeshProUGUI> CcrpFallTimeRef =
+        AccessTools.FieldRefAccess<HUDBombingState, TextMeshProUGUI>("ccrpFallTime");
+    private static readonly AccessTools.FieldRef<HUDBombingState, TextMeshProUGUI> DropCountdownRef =
+        AccessTools.FieldRefAccess<HUDBombingState, TextMeshProUGUI>("dropCountdown");
+    private static readonly AccessTools.FieldRef<HUDBombingState, Image> CcrpCircleRef =
+        AccessTools.FieldRefAccess<HUDBombingState, Image>("ccrpCircle");
+    private static readonly AccessTools.FieldRef<HUDBombingState, GlobalPosition> AverageTargetPositionRef =
+        AccessTools.FieldRefAccess<HUDBombingState, GlobalPosition>("averageTargetPosition");
+    private static readonly AccessTools.FieldRef<HUDBombingState, Vector3> CcipImpactPointSmoothedRef =
+        AccessTools.FieldRefAccess<HUDBombingState, Vector3>("ccipImpactPointSmoothed");
 
     
     
@@ -39,17 +48,15 @@ internal static class HUDBombingStatePatch
 
     private static void UpdateCcrpDisplay(global::HUDBombingState state, Aircraft aircraft)
     {
-        var alignmentBar = (Image)AlignmentBarField.GetValue(state);
-        var ccrpCircle = (Image)CcrpCircleField.GetValue(state);
-        // dropCountdown/ccrpFallTime/ccipFallTime became TextMeshProUGUI in NO 0.34 - only the
-        // transform is needed here, so treat them as Component to survive the type change.
-        var dropCountdown = DropCountdownField.GetValue(state) as Component;
-        var ccrpFallTime = CcrpFallTimeField.GetValue(state) as Component;
+        var alignmentBar = AlignmentBarRef(state);
+        var ccrpCircle = CcrpCircleRef(state);
+        var dropCountdown = DropCountdownRef(state);
+        var ccrpFallTime = CcrpFallTimeRef(state);
         var cockpitHudCamera = APIBus.CockpitHudCamera;
         if (alignmentBar == null || cockpitHudCamera == null || !alignmentBar.gameObject.activeSelf)
             return;
 
-        var averageTargetPosition = (GlobalPosition)AverageTargetPositionField.GetValue(state);
+        var averageTargetPosition = AverageTargetPositionRef(state);
         var targetDelta = averageTargetPosition - aircraft.GlobalPosition();
         var horizontalTargetDelta = new Vector3(targetDelta.x, 0.0f, targetDelta.z);
         var verticalOffset = -targetDelta.y + Vector3.Project(horizontalTargetDelta, aircraft.transform.forward).y;
@@ -78,15 +85,15 @@ internal static class HUDBombingStatePatch
 
     private static void UpdateCcipDisplay(global::HUDBombingState state)
     {
-        var ccipPipper = (Image)CcipPipperField.GetValue(state);
-        var ccipLine = (Image)CcipLineField.GetValue(state);
-        var ccipFallTime = CcipFallTimeField.GetValue(state) as Component;
+        var ccipPipper = CcipPipperRef(state);
+        var ccipLine = CcipLineRef(state);
+        var ccipFallTime = CcipFallTimeRef(state);
         var velocityVector = SceneSingleton<FlightHud>.i.velocityVector;
         var cockpitHudCamera = APIBus.CockpitHudCamera;
         if (ccipPipper == null || ccipLine == null || cockpitHudCamera == null || velocityVector == null || !ccipPipper.enabled)
             return;
 
-        var ccipImpactPointSmoothed = (Vector3)CcipImpactPointSmoothedField.GetValue(state);
+        var ccipImpactPointSmoothed = CcipImpactPointSmoothedRef(state);
         var impactWorldPosition = ccipImpactPointSmoothed + Datum.origin.position;
         if (!VrHudProjectionHelper.TryProjectToCockpitHud(impactWorldPosition, out var pipperHudPosition))
         {

@@ -93,7 +93,6 @@ public class NativeVrUiRoot : NOVRBehaviour
     {
         _pointerState.Update(VrUiCursor.I);
         EnsureRoot();
-        ScanForMainMenuCanvas();
 
         if (GameManager.gameState != GameState.Menu)
         {
@@ -109,6 +108,10 @@ public class NativeVrUiRoot : NOVRBehaviour
             UpdateLivePendingRecenter();
             return;
         }
+
+        // Menu only: there is no main menu canvas mid-mission, and the scan walks every loaded
+        // object, which in a big battle was a ~25 ms hitch twice a second.
+        ScanForMainMenuCanvas();
 
         if (_missionLaunchPending &&
             Time.unscaledTime - _missionLaunchRequestTime > MissionLaunchEnvironmentSuppressionSeconds)

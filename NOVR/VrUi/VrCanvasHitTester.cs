@@ -27,6 +27,22 @@ namespace NOVR.VrUi
     {
         private static readonly List<Canvas> _registeredCanvases = new();
         private static readonly List<RaycastResult> _graphicResults = new();
+        private static readonly List<(float distance, Canvas canvas, Vector3 worldPoint, Vector2 localPoint)> _candidates = new();
+        private static PointerEventData? _cachedPointerEventData;
+        private static EventSystem? _cachedEventSystem;
+
+        private static PointerEventData GetReusablePointerEventData(Vector2 screenPosition)
+        {
+            var currentEs = EventSystem.current;
+            if (_cachedPointerEventData == null || _cachedEventSystem != currentEs)
+            {
+                _cachedEventSystem = currentEs;
+                _cachedPointerEventData = new PointerEventData(currentEs);
+            }
+
+            _cachedPointerEventData.position = screenPosition;
+            return _cachedPointerEventData;
+        }
 
         /// <summary>
         /// Set by the cursor after each successful raycast to enable sticky-canvas fallback:
@@ -115,10 +131,7 @@ namespace NOVR.VrUi
                 if (camera != null)
                 {
                     Vector3 screenPoint = camera.WorldToScreenPoint(worldPoint);
-                    var ped = new PointerEventData(EventSystem.current)
-                    {
-                        position = new Vector2(screenPoint.x, screenPoint.y)
-                    };
+                    var ped = GetReusablePointerEventData(new Vector2(screenPoint.x, screenPoint.y));
                     _graphicResults.Clear();
                     raycaster.Raycast(ped, _graphicResults);
                     hasGraphic = _graphicResults.Count > 0;
@@ -132,8 +145,7 @@ namespace NOVR.VrUi
         public static bool RaycastCanvases(Ray ray, out CanvasHit hit, bool acceptBackFace = false)
         {
             hit = default;
-            List<(float distance, Canvas canvas, Vector3 worldPoint, Vector2 localPoint)> candidates =
-                new(_registeredCanvases.Count);
+            _candidates.Clear();
 
             var uiCamera = APIBus.CockpitHudCamera;
 
@@ -167,23 +179,23 @@ namespace NOVR.VrUi
 
                 if (!rectTransform.rect.Contains(localPoint)) continue;
 
-                candidates.Add((t, canvas, worldPoint, localPoint));
+                _candidates.Add((t, canvas, worldPoint, localPoint));
             }
 
-            if (candidates.Count == 0) return false;
+            if (_candidates.Count == 0) return false;
 
-            candidates.Sort((a, b) => a.distance.CompareTo(b.distance));
+            _candidates.Sort((a, b) => a.distance.CompareTo(b.distance));
 
-            foreach (var (distance, canvas, worldPoint, localPoint) in candidates)
+            foreach (var (distance, canvas, worldPoint, localPoint) in _candidates)
             {
                 bool hasGraphic = HasGraphicAtPoint(canvas, localPoint);
                 hit = new CanvasHit(canvas, worldPoint, localPoint, distance, hasGraphic);
 
-                if (hasGraphic || candidates.Count == 1)
+                if (hasGraphic || _candidates.Count == 1)
                     return true;
             }
 
-            var last = candidates[0];
+            var last = _candidates[0];
             hit = new CanvasHit(last.canvas, last.worldPoint, last.localPoint, last.distance, false);
             return true;
         }
@@ -214,8 +226,7 @@ namespace NOVR.VrUi
 
             var uiCamera = APIBus.CockpitHudCamera;
 
-            List<(float distance, Canvas canvas, Vector3 worldPoint, Vector2 localPoint)> candidates =
-                new(_registeredCanvases.Count);
+            _candidates.Clear();
 
             foreach (var canvas in _registeredCanvases)
             {
@@ -239,16 +250,16 @@ namespace NOVR.VrUi
                 Vector3 worldPoint = ray.GetPoint(t);
                 Vector2 localPoint = rt.InverseTransformPoint(worldPoint);
 
-                candidates.Add((t, canvas, worldPoint, localPoint));
+                _candidates.Add((t, canvas, worldPoint, localPoint));
             }
 
-            if (candidates.Count == 0) return false;
+            if (_candidates.Count == 0) return false;
 
-            candidates.Sort((a, b) => a.distance.CompareTo(b.distance));
+            _candidates.Sort((a, b) => a.distance.CompareTo(b.distance));
 
             // 1. Walk closest-first; skip planes with no graphic so the cursor passes
             //    through to interactive content behind.
-            foreach (var (dist, canvas, worldPt, localPt) in candidates)
+            foreach (var (dist, canvas, worldPt, localPt) in _candidates)
             {
                 if (HasGraphicAtPoint(canvas, localPt))
                 {
@@ -261,7 +272,7 @@ namespace NOVR.VrUi
             //    among the plane hits. Prevents mid-drag teleport to head-locked canvases.
             if (LastActiveCanvas != null)
             {
-                foreach (var (dist, canvas, worldPt, localPt) in candidates)
+                foreach (var (dist, canvas, worldPt, localPt) in _candidates)
                 {
                     if (canvas == LastActiveCanvas)
                     {
@@ -274,7 +285,7 @@ namespace NOVR.VrUi
             // 3. Fallback to closest candidate whose rect actually contains the hit point.
             //    RaycastCanvasPlanes uses infinite planes, so "closest plane" without rect
             //    checking can snap to the off-panel extension of a head-locked quad.
-            foreach (var (dist, canvas, worldPt, localPt) in candidates)
+            foreach (var (dist, canvas, worldPt, localPt) in _candidates)
             {
                 var rt = canvas.GetComponent<RectTransform>();
                 if (rt != null && rt.rect.Contains(localPt))
@@ -285,7 +296,7 @@ namespace NOVR.VrUi
             }
 
             // 4. Last resort: return the closest plane anyway (cursor still visible).
-            var first = candidates[0];
+            var first = _candidates[0];
             hit = new CanvasHit(first.canvas, first.worldPoint, first.localPoint, first.distance, false);
             return true;
         }
@@ -316,10 +327,7 @@ namespace NOVR.VrUi
             Vector3 worldPoint = canvas.transform.TransformPoint(localPoint);
             Vector3 screenPoint = camera.WorldToScreenPoint(worldPoint);
 
-            var pointerEventData = new PointerEventData(EventSystem.current)
-            {
-                position = new Vector2(screenPoint.x, screenPoint.y)
-            };
+            var pointerEventData = GetReusablePointerEventData(new Vector2(screenPoint.x, screenPoint.y));
 
             _graphicResults.Clear();
             raycaster.Raycast(pointerEventData, _graphicResults);

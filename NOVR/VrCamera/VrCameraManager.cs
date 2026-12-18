@@ -1,7 +1,7 @@
 ﻿#if CPP
-using System;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 #endif
+using System;
 using System.Collections.Generic;
 using NOVR.GameplayPatches;
 using NuclearOption.Effects.VolumetricClouds;
@@ -18,14 +18,31 @@ public class VrCameraManager: MonoBehaviour
     private static readonly string[] TrackedChildNames = {"cockpitRenderer", "postProcessingRenderer"};
 
     public static HashSet<Camera> IgnoredCameras = new();
-    
+
+    private static Camera[] _cameraBuffer = Array.Empty<Camera>();
+
     private void Update() // Todo: Make me behave on events if possible
     {
-        Camera[] cameras = new Camera[Camera.allCamerasCount];
-        Camera.GetAllCameras(cameras);
-
-        foreach (var camera in cameras)
+        var cameraCount = Camera.allCamerasCount;
+        if (cameraCount == 0)
         {
+            return;
+        }
+
+        if (_cameraBuffer.Length < cameraCount)
+        {
+            _cameraBuffer = new Camera[cameraCount];
+        }
+
+        var count = Camera.GetAllCameras(_cameraBuffer);
+        for (var i = 0; i < count; i++)
+        {
+            var camera = _cameraBuffer[i];
+            if (camera == null)
+            {
+                continue;
+            }
+
             var gameObject = camera.gameObject;
             if (gameObject.name is not (NuclearOptionMainCameraName or NuclearOptionMenuCameraName))
             {

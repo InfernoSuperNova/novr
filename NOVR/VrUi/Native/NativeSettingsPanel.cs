@@ -250,6 +250,14 @@ public class NativeSettingsPanel : MonoBehaviour
         AddFloatRow("Cloud Detail", () => PlayerSettings.graphics.CloudDetail, value => PlayerSettings.graphics.CloudDetail = value, 0f, 1f, 0.05f, value => $"{value * 100f:0}%");
         AddToggleRow("Grass", () => PlayerSettings.DetailSettings.GrassEnabled, value => PlayerSettings.DetailSettings.GrassEnabled = value);
         AddFloatRow("Tree Distance", () => PlayerSettings.DetailSettings.TreeRangeMultiplier, value => PlayerSettings.DetailSettings.TreeRangeMultiplier = value, DetailSettings.TreeRangeMultiplierMin, DetailSettings.TreeRangeMultiplierMax, 0.1f, value => $"{value:0.0}");
+        AddFloatRow(
+            "VR Render Scale",
+            () => ModConfiguration.Instance.RenderScale.Value,
+            value => ModConfiguration.Instance.RenderScale.Value = Mathf.Round(value * 20f) / 20f,
+            0.50f,
+            1.20f,
+            0.05f,
+            value => $"{value * 100f:0}%");
         AddActionRow("Graphics Defaults", "RESET", ResetGraphicsSettings);
     }
 
