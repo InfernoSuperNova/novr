@@ -46,7 +46,7 @@ internal static class ObjectiveOverlayPatch
         // pinning off-axis objectives onto a ring in front of the pilot's view.
         var worldPosition = result.Position.ToLocalPosition();
         var mainCameraLocal = mainCamera.transform.InverseTransformPoint(worldPosition);
-        if (mainCameraLocal.sqrMagnitude <= Mathf.Epsilon)
+        if (mainCameraLocal.sqrMagnitude <= 1e-6f)
             mainCameraLocal = Vector3.forward;
 
         var hudTransform = cockpitHudCamera.transform;
@@ -138,7 +138,7 @@ internal static class ObjectiveOverlayPatch
                     continue;
 
                 var dir = (secondPos - hudOrigin).normalized;
-                if (dir.sqrMagnitude <= Mathf.Epsilon)
+                if (dir.sqrMagnitude <= 1e-6f)
                     continue;
 
                 var facing = SafeLookRotation(dir, hudUp, hudForward, hudRight);
