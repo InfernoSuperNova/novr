@@ -23,8 +23,17 @@ internal static class VolumetricCloudStereoPerfPatch
 {
     private static readonly Type? CloudPassType =
         AccessTools.Inner(typeof(VolumetricCloudFeature), "CloudPass");
-    private static readonly FieldInfo? HazeMaskCenterField =
-        CloudPassType != null ? AccessTools.Field(CloudPassType, "hazeMaskCenter") : null;
+
+    private static class CloudPassFields
+    {
+        internal static readonly AccessTools.FieldRef<object, Vector2>? HazeMaskCenterRef = CreateHazeMaskCenterRef();
+
+        private static AccessTools.FieldRef<object, Vector2>? CreateHazeMaskCenterRef()
+        {
+            var field = CloudPassType != null ? AccessTools.Field(CloudPassType, "hazeMaskCenter") : null;
+            return field != null ? AccessTools.FieldRefAccess<object, Vector2>(field) : null;
+        }
+    }
 
     private static bool _inRightEyePreCull;
     private static int _lastShadowHoleFrame = -1;
@@ -48,6 +57,22 @@ internal static class VolumetricCloudStereoPerfPatch
         private static void Finalizer()
         {
             _inRightEyePreCull = false;
+        }
+    }
+
+    [HarmonyPatch(typeof(VolumetricCloudFeature), "DispatchShadow")]
+    private static class DispatchShadowPatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix(VolumetricCloudFeature __instance)
+        {
+            if (!XRSettings.enabled || _inRightEyePreCull)
+                return;
+
+            // DispatchShadow already computed the shadow hole on the left eye this frame,
+            // so skip the right eye's redundant RefreshShadowCameraHole stall.
+            _lastShadowHoleFrame = Time.frameCount;
+            _lastShadowHoleFeature = __instance;
         }
     }
 
@@ -117,10 +142,11 @@ internal static class VolumetricCloudStereoPerfPatch
         [HarmonyPrefix]
         private static bool Prefix(object __instance)
         {
-            if (!XRSettings.enabled || HazeMaskCenterField == null)
+            var hazeMaskCenterRef = CloudPassFields.HazeMaskCenterRef;
+            if (!XRSettings.enabled || hazeMaskCenterRef == null)
                 return true;
 
-            var center = (Vector2)HazeMaskCenterField.GetValue(__instance);
+            var center = hazeMaskCenterRef(__instance);
             var frame = Time.frameCount;
             if (_inRightEyeCloudPass &&
                 _lastHazeMaskFrame == frame &&

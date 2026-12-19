@@ -93,10 +93,6 @@ public class VrCameraManager: MonoBehaviour
                     {
                         EnsureTrackedMainCameraRig(camera, _cachedTrackedCamera);
                     }
-                    else
-                    {
-                        DetailRendererVrCameraFix.BindToTrackedCamera(_cachedTrackedCamera);
-                    }
                     continue;
                 }
 
@@ -125,6 +121,11 @@ public class VrCameraManager: MonoBehaviour
                 camera.gameObject.AddComponent<VrCamera>();
                 IgnoredCameras.Add(camera);
             }
+        }
+
+        if (_cachedTrackedCamera != null)
+        {
+            DetailRendererVrCameraFix.BindToTrackedCamera(_cachedTrackedCamera);
         }
     }
 
