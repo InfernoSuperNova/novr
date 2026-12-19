@@ -10,7 +10,7 @@ public class NOVRTargetDesignatorBehavior : UIRenderedCanvasBehavior
     {
         var uiCam = APIBus.CockpitHudReference;
         
-        transform.rotation = Quaternion.SlerpUnclamped(Quaternion.identity, uiCam.transform.rotation, 1.1f);
+        transform.rotation = Quaternion.SlerpUnclamped(Quaternion.identity, uiCam.transform.rotation, ModConfiguration.Instance.TargetDesignatorOvershoot.Value);
         transform.position = transform.forward * _offset;
     }
 }
