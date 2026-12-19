@@ -72,6 +72,8 @@ public class VrUiCursor: NOVRBehaviour
     private Vector3 _projectionReferencePosition;
 
     private Mouse? _realMouse;
+    private bool _mapWasMaximized;
+    private bool _mapMouseHasMoved;
     private bool _isOffscreen;
     private Canvas? _activeCanvas;
     private bool _hasActiveCanvas;
@@ -241,6 +243,18 @@ public class VrUiCursor: NOVRBehaviour
                 $"[{nameof(VrUiCursor)}] Unity InputSystem could not find an active hardware Mouse device during initialization.");
         }
 
+        bool mapMaximized = global::DynamicMap.mapMaximized;
+        if (!mapMaximized || !_mapWasMaximized)
+        {
+            // Rearm on every map opening. Ignore any delta from the opening frame.
+            _mapMouseHasMoved = false;
+        }
+        else if (IsRealCursorVisible() && _realMouse.delta.ReadValue().sqrMagnitude > 0f)
+        {
+            _mapMouseHasMoved = true;
+        }
+        _mapWasMaximized = mapMaximized;
+
         if (Time.frameCount < 120 || Time.frameCount % 120 == 0)
             if (_standaloneInputModule == null || _inputSystemUIInputModule == null)
                 DisableStandardUIModule();
@@ -345,7 +359,9 @@ public class VrUiCursor: NOVRBehaviour
                 return;
             }
 
-            UpdateCursorAngles();
+            bool followsHead = ModConfiguration.Instance.MouseCursorFollowsHead.Value ||
+                               (mapMaximized && !_mapMouseHasMoved);
+            UpdateCursorAngles(followsHead);
             var realMouse = _realMouse;
             if (realMouse == null) return;
 
@@ -717,7 +733,7 @@ public class VrUiCursor: NOVRBehaviour
             _inputSystemUIInputModule.enabled = false;
     }
 
-    private void UpdateCursorAngles()
+    private void UpdateCursorAngles(bool followsHead)
     {
         var camera = UiCamera;
         if (camera == null) return;
@@ -735,8 +751,8 @@ public class VrUiCursor: NOVRBehaviour
 
         var mousePos = mouse.position.ReadValue();
 
-        Vector3 probeOrigin = GetProbeOrigin(camera);
-        Quaternion referenceRotation = GetProjectionReferenceRotation();
+        Vector3 probeOrigin = GetProbeOrigin(camera, followsHead);
+        Quaternion referenceRotation = GetProjectionReferenceRotation(followsHead);
 
         // Compute mouse-driven world direction
         float cursorPitch = Mathf.Lerp(-45f, 45f, Mathf.Clamp01(mousePos.y / Screen.height));
@@ -829,14 +845,14 @@ public class VrUiCursor: NOVRBehaviour
         }
     }
 
-    private Quaternion GetProjectionReferenceRotation()
+    private Quaternion GetProjectionReferenceRotation(bool followsHead)
     {
         if (_hasProjectionReferenceOverride)
         {
             return _projectionReferenceRotation;
         }
 
-        if (ModConfiguration.Instance.MouseCursorFollowsHead.Value)
+        if (followsHead)
         {
             var camera = UiCamera;
             return camera != null ? camera.transform.rotation : Quaternion.identity;
@@ -847,9 +863,9 @@ public class VrUiCursor: NOVRBehaviour
         return transform.parent != null ? transform.parent.rotation : Quaternion.identity;
     }
 
-    private Vector3 GetProbeOrigin(Camera camera)
+    private Vector3 GetProbeOrigin(Camera camera, bool followsHead)
     {
-        if (!ModConfiguration.Instance.MouseCursorFollowsHead.Value)
+        if (!followsHead)
         {
             if (_hasProjectionReferenceOverride && _hasProjectionReferencePosition)
             {
