@@ -142,7 +142,7 @@ internal static class ObjectiveOverlayPatch
                     continue;
 
                 var facing = SafeLookRotation(dir, hudUp, hudForward, hudRight);
-                var nudged = secondPos - (facing * Vector3.up) * OverlapSeparationDistance;
+                var nudged = firstPos - (facing * Vector3.up) * OverlapSeparationDistance;
                 secondText.transform.position = hudOrigin + (nudged - hudOrigin).normalized * VrHudProjectionHelper.HudDistance;
                 secondText.transform.rotation = facing;
             }
