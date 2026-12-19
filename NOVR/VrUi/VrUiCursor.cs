@@ -359,9 +359,9 @@ public class VrUiCursor: NOVRBehaviour
                 return;
             }
 
-            bool followsHead = ModConfiguration.Instance.MouseCursorFollowsHead.Value ||
-                               (mapMaximized && !_mapMouseHasMoved);
-            UpdateCursorAngles(followsHead);
+            bool followsHead = ModConfiguration.Instance.MouseCursorFollowsHead.Value;
+            bool useMapGaze = !followsHead && mapMaximized && !_mapMouseHasMoved;
+            UpdateCursorAngles(followsHead, useMapGaze);
             var realMouse = _realMouse;
             if (realMouse == null) return;
 
@@ -733,7 +733,7 @@ public class VrUiCursor: NOVRBehaviour
             _inputSystemUIInputModule.enabled = false;
     }
 
-    private void UpdateCursorAngles(bool followsHead)
+    private void UpdateCursorAngles(bool followsHead, bool useMapGaze)
     {
         var camera = UiCamera;
         if (camera == null) return;
@@ -749,16 +749,24 @@ public class VrUiCursor: NOVRBehaviour
         var mouse = _realMouse;
         if (mouse == null) return;
 
-        var mousePos = mouse.position.ReadValue();
-
-        Vector3 probeOrigin = GetProbeOrigin(camera, followsHead);
-        Quaternion referenceRotation = GetProjectionReferenceRotation(followsHead);
-
-        // Compute mouse-driven world direction
-        float cursorPitch = Mathf.Lerp(-45f, 45f, Mathf.Clamp01(mousePos.y / Screen.height));
-        float cursorYaw = Mathf.Lerp(-65f, 65f, Mathf.Clamp01(mousePos.x / Screen.width));
-        Vector3 localDir = Quaternion.Euler(-cursorPitch, cursorYaw, 0f) * Vector3.forward;
-        Vector3 worldDir = referenceRotation * localDir;
+        Vector3 probeOrigin;
+        Vector3 worldDir;
+        if (useMapGaze)
+        {
+            // Use the centre of the headset view, not the last desktop mouse position.
+            probeOrigin = camera.transform.position;
+            worldDir = camera.transform.forward;
+        }
+        else
+        {
+            var mousePos = mouse.position.ReadValue();
+            probeOrigin = GetProbeOrigin(camera, followsHead);
+            Quaternion referenceRotation = GetProjectionReferenceRotation(followsHead);
+            float cursorPitch = Mathf.Lerp(-45f, 45f, Mathf.Clamp01(mousePos.y / Screen.height));
+            float cursorYaw = Mathf.Lerp(-65f, 65f, Mathf.Clamp01(mousePos.x / Screen.width));
+            Vector3 localDir = Quaternion.Euler(-cursorPitch, cursorYaw, 0f) * Vector3.forward;
+            worldDir = referenceRotation * localDir;
+        }
 
         Ray probeRay = new Ray(probeOrigin, worldDir);
         _lastProbeRay = probeRay;
