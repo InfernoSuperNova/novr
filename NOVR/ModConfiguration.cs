@@ -103,7 +103,7 @@ public class ModConfiguration
         MouseCursorFollowsHead = config.Bind(
             "Experimental",
             "Mouse Cursor Follows Head",
-            true,
+            false,
             "When enabled, the mouse-driven VR cursor is aimed relative to where you are looking, so turning your head moves it. " +
             "When disabled, it is aimed relative to your seat and only moves when the mouse moves. Has no effect on the controller laser.");
 
