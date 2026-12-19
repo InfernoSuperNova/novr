@@ -364,7 +364,7 @@ public class NativeVrUiRoot : NOVRBehaviour
 
     private void ApplyNativeCursorProjectionReference()
     {
-        VrUiCursor.I?.SetProjectionReferenceRotation(_menuAnchorRotation);
+        VrUiCursor.I?.SetProjectionReference(_menuAnchorPosition, _menuAnchorRotation);
     }
 
     private static void ClearNativeCursorProjectionReference()
