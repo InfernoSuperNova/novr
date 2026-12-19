@@ -1,3 +1,4 @@
+using NOVR.Patches.HUD;
 using UnityEngine;
 
 namespace NOVR.VrUi.SpecialBehavior;
@@ -8,6 +9,8 @@ public class NOVRTargetDesignatorBehavior : UIRenderedCanvasBehavior
 
     private void Update()
     {
+        if (PhysicalHudVrPatch.IsPhysical3DActive) return;
+
         var uiCam = APIBus.CockpitHudReference;
         
         transform.rotation = Quaternion.SlerpUnclamped(Quaternion.identity, uiCam.transform.rotation, 1.1f);
