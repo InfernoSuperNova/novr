@@ -1,6 +1,5 @@
 using System.Reflection;
 using HarmonyLib;
-using NOVR.VrUi;
 using NuclearOption.PhysicalHUD;
 using UnityEngine;
 using UnityEngine.XR;
@@ -16,31 +15,7 @@ internal static class HUDModeManagerPatch
     private static readonly FieldInfo? DefaultModeField =
         AccessTools.Field(typeof(HUDModeManager), "defaultMode");
 
-    private static HUDModeManager? _latchedManager;
-    private static bool _usePhysical3DHudForSession;
-    private static bool _loggedSinglePassFallback;
-
-    // Default to LegacyCanvas in VR unless the user opts into the experimental Physical 3D HUD (HUD 2.0)
-    // AND HudLayerRendering.Active is true (Physical3D Layer 9 stereo rendering requires HudLayerRendering).
-    // Latched per HUDModeManager instance in Awake; Unity's destroyed-object equality automatically
-    // invalidates _latchedManager when the scene's HUDModeManager is destroyed.
-    private static bool ShouldForceLegacyCanvas
-    {
-        get
-        {
-            if (!XRSettings.enabled)
-                return false;
-
-            if (!HudLayerRendering.Active)
-                return true;
-
-            var activeManager = SceneSingleton<HUDModeManager>.i;
-            var usePhysical3D = activeManager != null && ReferenceEquals(_latchedManager, activeManager)
-                ? _usePhysical3DHudForSession
-                : ModConfiguration.Instance != null && ModConfiguration.Instance.UsePhysical3DHud.Value;
-            return !usePhysical3D;
-        }
-    }
+    private static bool ShouldForceLegacyCanvas => XRSettings.enabled;
 
     [HarmonyPatch(typeof(HUDModeManager), "Awake")]
     private static class AwakePatch
@@ -48,30 +23,7 @@ internal static class HUDModeManagerPatch
         [HarmonyPrefix]
         private static void Prefix(HUDModeManager __instance)
         {
-            var requestedPhysical3D = ModConfiguration.Instance != null && ModConfiguration.Instance.UsePhysical3DHud.Value;
-            if (XRSettings.enabled && requestedPhysical3D && !HudLayerRendering.Active)
-            {
-                if (!_loggedSinglePassFallback)
-                {
-                    _loggedSinglePassFallback = true;
-                    Debug.LogWarning("[NOVR] UsePhysical3DHud is enabled, but HudLayerRendering is inactive (SinglePassHud=false or SPI stereo). Falling back to LegacyCanvas HUD.");
-                }
-                requestedPhysical3D = false;
-            }
-
-            _latchedManager = __instance;
-            _usePhysical3DHudForSession = requestedPhysical3D;
-
-            if (!ShouldForceLegacyCanvas)
-            {
-                // Restore saved HUDWeapons preference (e.g. 0 = 3D HUD) if an earlier LegacyCanvas
-                // session remapped it in memory from 0 -> 1.
-                if (PlayerPrefs.HasKey("HUDWeapons"))
-                {
-                    PlayerSettings.hudWeapons = PlayerPrefs.GetInt("HUDWeapons", 1);
-                }
-                return;
-            }
+            if (!ShouldForceLegacyCanvas) return;
 
             DefaultModeField?.SetValue(__instance, HUDMode.LegacyCanvas);
         }

@@ -1,4 +1,3 @@
-using NOVR.Patches.HUD;
 using UnityEngine;
 
 namespace NOVR.VrUi.SpecialBehavior;
@@ -19,8 +18,6 @@ public class NOVRHMDBehavior : UIRenderedCanvasBehavior
 
     private void Update()
     {
-        if (PhysicalHudVrPatch.IsPhysical3DActive) return;
-
         var uiCam = APIBus.CockpitHudReference;
         transform.position = uiCam.transform.forward * _offset;
         transform.rotation = uiCam.transform.rotation;

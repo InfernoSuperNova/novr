@@ -1,6 +1,5 @@
 using System.Reflection;
 using HarmonyLib;
-using NOVR.Patches.HUD;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -29,36 +28,17 @@ public class PitchCompassBehavior : MonoBehaviour
 
     private void Start()
     {
-        if (!PhysicalHudVrPatch.IsPhysical3DActive)
-            BuildSlices();
+        BuildSlices();
     }
 
     private void OnEnable()
     {
-        if (!PhysicalHudVrPatch.IsPhysical3DActive)
-            BuildSlices();
+        BuildSlices();
     }
 
     private void Update()
     {
-        if (PhysicalHudVrPatch.IsPhysical3DActive)
-        {
-            if (_sliceRoot != null && _sliceRoot.gameObject.activeSelf)
-                _sliceRoot.gameObject.SetActive(false);
-            return;
-        }
-
-        if (!_hasBuiltSlices)
-        {
-            BuildSlices();
-            if (!_hasBuiltSlices) return;
-        }
-
-        if (_sliceRoot != null && !_sliceRoot.gameObject.activeSelf)
-        {
-            _sliceRoot.gameObject.SetActive(true);
-        }
-
+        if (!_hasBuiltSlices) return;
         RefreshCockpitTransform();
         if (_sliceRoot == null || _cockpitTransform == null) return;
         

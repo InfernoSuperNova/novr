@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using NuclearOption.Effects;
-using NuclearOption.PhysicalHUD;
 using Rewired;
 using UnityEngine;
 using UnityEngine.UI;
@@ -605,30 +604,12 @@ public class NativeSettingsPanel : MonoBehaviour
         var hmdSideDistMax = Mathf.Max(100f, PlayerSettings.hmdWidth * 0.5f);
         var hmdTopHeightMax = Mathf.Max(100f, PlayerSettings.hmdHeight * 0.5f);
 
-        AddToggleRow(
-            "Physical 3D HUD (Next Mission)",
-            () => ModConfiguration.Instance != null && ModConfiguration.Instance.UsePhysical3DHud.Value,
-            value =>
-            {
-                if (ModConfiguration.Instance == null) return;
-                ModConfiguration.Instance.UsePhysical3DHud.Value = value;
-            });
         AddToggleRow("Lag PIP", () => PlayerSettings.lagPip, value => SetHudBool("LagPip", value, static assigned => PlayerSettings.lagPip = assigned));
         AddToggleRow("Range Circle", () => PlayerSettings.rangeCircle, value => SetHudBool("RangeCircle", value, static assigned => PlayerSettings.rangeCircle = assigned));
         AddToggleRow("Gauges", () => PlayerSettings.gauges, value => SetHudBool("Gauges", value, static assigned => PlayerSettings.gauges = assigned));
-        var physical3DActive = SceneSingleton<HUDModeManager>.i != null
-            ? SceneSingleton<HUDModeManager>.i.IsPhysical3D
-            : ModConfiguration.Instance != null && ModConfiguration.Instance.UsePhysical3DHud.Value;
-        if (physical3DActive)
-        {
-            AddIntRow("HUD Weapons", () => Mathf.Clamp(PlayerSettings.hudWeapons, 0, 2), value => SetHudInt("HUDWeapons", value, static assigned => PlayerSettings.hudWeapons = assigned), 0, 2, 1, value => value == 0 ? "3D HUD" : value == 1 ? "PANEL" : "OFF");
-        }
-        else
-        {
-            // 0.35: 0 = Physical 3D HUD, 1 = legacy HUD panel, 2 = off. In LegacyCanvas mode, 0 shows
-            // nothing, so only offer the two values that work there.
-            AddIntRow("HUD Weapons", () => Math.Max(1, PlayerSettings.hudWeapons), value => SetHudInt("HUDWeapons", value, static assigned => PlayerSettings.hudWeapons = assigned), 1, 2, 1, value => value == 1 ? "PANEL" : "OFF");
-        }
+        // 0.35: 0 = Physical 3D HUD, 1 = legacy HUD panel, 2 = off. NOVR forces the legacy HUD in VR
+        // (HUDModeManagerPatch), where 0 shows nothing, so only offer the two values that work here.
+        AddIntRow("HUD Weapons", () => Math.Max(1, PlayerSettings.hudWeapons), value => SetHudInt("HUDWeapons", value, static assigned => PlayerSettings.hudWeapons = assigned), 1, 2, 1, value => value == 1 ? "PANEL" : "OFF");
         AddFloatRow("HMD Width", () => PlayerSettings.hmdWidth, value => SetHudFloat("HMDWidth", value, static assigned => PlayerSettings.hmdWidth = assigned), 500f, hmdWidthMax, 10f, value => $"{value:0} px");
         AddFloatRow("HMD Height", () => PlayerSettings.hmdHeight, value => SetHudFloat("HMDHeight", value, static assigned => PlayerSettings.hmdHeight = assigned), 500f, 1080f, 10f, value => $"{value:0} px");
         AddFloatRow("HMD Side Distance", () => PlayerSettings.hmdSideDist, value => SetHudFloat("HMDSideDist", value, static assigned => PlayerSettings.hmdSideDist = assigned), 100f, hmdSideDistMax, 5f, value => $"{value:0} px");

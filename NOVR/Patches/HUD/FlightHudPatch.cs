@@ -19,13 +19,6 @@ internal static class FlightHudPatch
         if (velocityVector == null)
             return;
 
-        if (PhysicalHudVrPatch.IsPhysical3DActive)
-        {
-            if (velocityVector.gameObject.activeSelf)
-                velocityVector.gameObject.SetActive(false);
-            return;
-        }
-
         var cockpitTransform = CockpitTransformRef(__instance);
         // 0.35 removed FlightHud.cockpitRB; the game now reads aircraft.cockpit.rb directly.
         // Explicit Unity null checks: ?. skips UnityEngine.Object's destroyed-object check.

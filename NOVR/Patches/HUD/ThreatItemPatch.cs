@@ -65,12 +65,6 @@ internal static class ThreatItemPatch
     private static bool AlignNotchIndicator(ThreatItem __instance)
     {
         var notchIndicator = NotchIndicatorRef(__instance);
-        if (PhysicalHudVrPatch.IsPhysical3DActive)
-        {
-            if (notchIndicator != null && notchIndicator.activeSelf)
-                notchIndicator.SetActive(false);
-            return false;
-        }
         if (notchIndicator == null || !TryGetNotchDirection(__instance, out var notchDirection))
             return false;
 

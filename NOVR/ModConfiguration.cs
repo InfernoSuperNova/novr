@@ -35,7 +35,6 @@ public class ModConfiguration
     public readonly ConfigEntry<float> MapClickMaxRadius;
     public readonly ConfigEntry<float> HudMinimapOpacity;
     public readonly ConfigEntry<float> RenderScale;
-    public readonly ConfigEntry<bool> UsePhysical3DHud;
 
     private readonly Dictionary<string, (ConfigEntry<float> Forward, ConfigEntry<float> Right)> _perPlaneEntries = new();
 
@@ -193,12 +192,6 @@ public class ModConfiguration
             new ConfigDescription(
                 "URP internal render resolution scale (0.5 to 1.2; scales OpenXR eye render targets directly for extra GPU headroom in VR). Applies immediately.",
                 new AcceptableValueRange<float>(0.5f, 1.2f)));
-
-        UsePhysical3DHud = config.Bind(
-            "HUD",
-            "Use Physical 3D HUD (HUD 2.0)",
-            true,
-            "Use Nuclear Option 0.35's native Physical 3D HUD (HUD 2.0 with visor docking) rendered directly in stereo VR instead of the legacy canvas HUD. Disable to fall back to LegacyCanvas. Changing this setting applies on next mission.");
 
         SavePositionTrigger.SettingChanged += (_, _) =>
         {
