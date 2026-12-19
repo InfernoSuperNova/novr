@@ -668,6 +668,7 @@ public class NativeVrUiRoot : NOVRBehaviour
 
     private void ScanForMainMenuCanvas()
     {
+        if (_mainCanvas != null) return;
         if (Time.unscaledTime < _nextMainMenuScanTime) return;
 
         _nextMainMenuScanTime = Time.unscaledTime + MainMenuScanIntervalSeconds;

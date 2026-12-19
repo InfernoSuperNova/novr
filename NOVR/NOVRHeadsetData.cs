@@ -145,15 +145,30 @@ public class NOVRHeadsetData : NOVRBehaviour
 #pragma warning restore CS0618
     }
 
+    private static InputDevice _cachedHeadDevice;
+
     private static bool TryGetHeadDevice(out InputDevice device)
     {
+        if (_cachedHeadDevice.isValid)
+        {
+            device = _cachedHeadDevice;
+            return true;
+        }
+
         device = InputDevices.GetDeviceAtXRNode(XRNode.Head);
         if (device.isValid)
         {
+            _cachedHeadDevice = device;
             return true;
         }
 
         device = InputDevices.GetDeviceAtXRNode(XRNode.CenterEye);
-        return device.isValid;
+        if (device.isValid)
+        {
+            _cachedHeadDevice = device;
+            return true;
+        }
+
+        return false;
     }
 }

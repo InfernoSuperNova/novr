@@ -9,11 +9,20 @@ namespace NOVR.Patches.HUD.Map;
 internal static class DynamicMapRadarVisualizationRotationSafePatch
 {
     private static readonly System.Type RadarMapVisType = AccessTools.Inner(typeof(global::DynamicMap), "RadarMapVis");
-    private static readonly FieldInfo RadarVisualizationsField = AccessTools.Field(typeof(global::DynamicMap), "radarVisualizations");
-    private static readonly FieldInfo VectorImageField = AccessTools.Field(RadarMapVisType, "vectorImage");
-    private static readonly FieldInfo EmitterField = AccessTools.Field(RadarMapVisType, "emitter");
-    private static readonly FieldInfo PingTimeField = AccessTools.Field(RadarMapVisType, "pingTime");
-    private static readonly FieldInfo DelayField = AccessTools.Field(RadarMapVisType, "delay");
+
+    private static class FieldRefs
+    {
+        internal static readonly AccessTools.FieldRef<global::DynamicMap, IList> RadarVisualizations =
+            AccessTools.FieldRefAccess<global::DynamicMap, IList>("radarVisualizations");
+        internal static readonly AccessTools.FieldRef<object, Image> VectorImage =
+            AccessTools.FieldRefAccess<object, Image>(AccessTools.Field(RadarMapVisType, "vectorImage"));
+        internal static readonly AccessTools.FieldRef<object, Unit> Emitter =
+            AccessTools.FieldRefAccess<object, Unit>(AccessTools.Field(RadarMapVisType, "emitter"));
+        internal static readonly AccessTools.FieldRef<object, float> PingTime =
+            AccessTools.FieldRefAccess<object, float>(AccessTools.Field(RadarMapVisType, "pingTime"));
+        internal static readonly AccessTools.FieldRef<object, float> Delay =
+            AccessTools.FieldRefAccess<object, float>(AccessTools.Field(RadarMapVisType, "delay"));
+    }
 
     [HarmonyPatch]
     private static class RefreshPatch
@@ -25,10 +34,10 @@ internal static class DynamicMapRadarVisualizationRotationSafePatch
         {
             var dynamicMap = SceneSingleton<DynamicMap>.i;
             var combatHud = SceneSingleton<CombatHUD>.i;
-            var vectorImage = (Image)VectorImageField.GetValue(__instance);
-            var emitter = (Unit)EmitterField.GetValue(__instance);
-            var pingTime = (float)PingTimeField.GetValue(__instance);
-            var delay = (float)DelayField.GetValue(__instance);
+            var vectorImage = FieldRefs.VectorImage(__instance);
+            var emitter = FieldRefs.Emitter(__instance);
+            var pingTime = FieldRefs.PingTime(__instance);
+            var delay = FieldRefs.Delay(__instance);
             var elapsed = Time.timeSinceLevelLoad - pingTime;
 
             if (emitter == null ||
@@ -43,7 +52,7 @@ internal static class DynamicMapRadarVisualizationRotationSafePatch
                     Object.Destroy(vectorImage.gameObject);
                 
                 if (dynamicMap != null)
-                    ((IList)RadarVisualizationsField.GetValue(dynamicMap)).Remove(__instance);
+                    FieldRefs.RadarVisualizations(dynamicMap).Remove(__instance);
                 
                 return false;
             }

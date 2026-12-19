@@ -7,15 +7,25 @@ namespace NOVR.Patches.HUD;
 
 internal static class HUDTurretCrosshairPatch
 {
+    private static readonly AccessTools.FieldRef<HUDTurretCrosshair, Turret> TurretRef =
+        AccessTools.FieldRefAccess<HUDTurretCrosshair, Turret>("turret");
+    private static readonly AccessTools.FieldRef<HUDTurretCrosshair, Image> CircleRef =
+        AccessTools.FieldRefAccess<HUDTurretCrosshair, Image>("circle");
+    private static readonly AccessTools.FieldRef<HUDTurretCrosshair, Image> ReadinessCircleRef =
+        AccessTools.FieldRefAccess<HUDTurretCrosshair, Image>("readinessCircle");
+    private static readonly AccessTools.FieldRef<HUDTurretCrosshair, Image> CrosshairRef =
+        AccessTools.FieldRefAccess<HUDTurretCrosshair, Image>("crosshair");
+    private static readonly AccessTools.FieldRef<HUDTurretCrosshair, Gun> GunRef =
+        AccessTools.FieldRefAccess<HUDTurretCrosshair, Gun>("gun");
+
     [PatchPrefix(typeof(HUDTurretCrosshair), "Refresh")]
     private static bool Refresh(HUDTurretCrosshair __instance, ref Camera mainCamera, out Vector3 crosshairPosition)
     {
-        Traverse traverse = Traverse.Create(__instance);
-        var turret  = traverse.Field("turret").GetValue<Turret>();
-        var circle = traverse.Field("circle").GetValue<Image>();
-        var readinessCircle = traverse.Field("readinessCircle").GetValue<Image>();
-        var crosshair = traverse.Field("crosshair").GetValue<Image>();
-        var gun = traverse.Field("gun").GetValue<Gun>();
+        var turret = TurretRef(__instance);
+        var circle = CircleRef(__instance);
+        var readinessCircle = ReadinessCircleRef(__instance);
+        var crosshair = CrosshairRef(__instance);
+        var gun = GunRef(__instance);
         
         
         var direction = turret.GetDirection().normalized;

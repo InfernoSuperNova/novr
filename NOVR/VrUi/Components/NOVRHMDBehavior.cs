@@ -4,51 +4,49 @@ namespace NOVR.VrUi.SpecialBehavior;
 
 public class NOVRHMDBehavior : UIRenderedCanvasBehavior
 {
-    
-    
+    private static readonly Vector3 SpeedLocalPosition = new(-110f, 150f, 0f);
+    private static readonly Vector3 AltitudeLocalPosition = new(110f, 150f, 0f);
+    private static readonly Vector3 BearingLocalPosition = new(0f, 200f, 0f);
+    private static readonly Vector3 ArtificialHorizonLocalPosition = new(0f, 150f, 0f);
+
     private float _offset = 1000;
+    private int _cachedHierarchyCount = -1;
+    private Transform? _speedTransform;
+    private Transform? _altitudeTransform;
+    private Transform? _bearingTransform;
+    private Transform? _artificialHorizonTransform;
 
     private void Update()
     {
         var uiCam = APIBus.CockpitHudReference;
         transform.position = uiCam.transform.forward * _offset;
         transform.rotation = uiCam.transform.rotation;
-        
-        SetLocalPosition("Speed", new Vector3(-110f, 150f, 0f)); // TODO: Patch game files and use events to set these gameobjects
-        SetLocalPosition("Altitude", new Vector3(110f, 150f, 0f));
-        SetLocalPosition("Bearing", new Vector3(0f, 200f, 0f));
-        SetLocalPosition("Artificial Horizon", new Vector3(0f, 150f, 0f));
-    }
 
-    private void SetLocalPosition(string childName, Vector3 localPosition)
-    {
-        var child = FindChildRecursive(transform, childName);
-        if (child == null)
+        var hierarchyCount = transform.hierarchyCount;
+        if (hierarchyCount != _cachedHierarchyCount)
         {
-            return;
+            _cachedHierarchyCount = hierarchyCount;
+            if (_speedTransform == null) _speedTransform = FindChildRecursive(transform, "Speed");
+            if (_altitudeTransform == null) _altitudeTransform = FindChildRecursive(transform, "Altitude");
+            if (_bearingTransform == null) _bearingTransform = FindChildRecursive(transform, "Bearing");
+            if (_artificialHorizonTransform == null) _artificialHorizonTransform = FindChildRecursive(transform, "Artificial Horizon");
         }
 
-        child.localPosition = localPosition;
+        ApplyLocalPosition(_speedTransform, SpeedLocalPosition);
+        ApplyLocalPosition(_altitudeTransform, AltitudeLocalPosition);
+        ApplyLocalPosition(_bearingTransform, BearingLocalPosition);
+        ApplyLocalPosition(_artificialHorizonTransform, ArtificialHorizonLocalPosition);
     }
 
-    private void SetLocalPositionRotationAndScale(
-        string childName,
-        Vector3 localPosition,
-        Vector3 localEulerAngles,
-        Vector3 localScale)
+    private static void ApplyLocalPosition(Transform? child, Vector3 localPosition)
     {
-        var child = FindChildRecursive(transform, childName);
-        if (child == null)
+        if (child != null && child.localPosition != localPosition)
         {
-            return;
+            child.localPosition = localPosition;
         }
-
-        child.localPosition = localPosition;
-        child.localEulerAngles = localEulerAngles;
-        child.localScale = localScale;
     }
 
-    private static Transform FindChildRecursive(Transform parent, string childName)
+    private static Transform? FindChildRecursive(Transform parent, string childName)
     {
         for (var i = 0; i < parent.childCount; i++)
         {
