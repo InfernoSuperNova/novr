@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using NOVR.Patches.HUD;
 using NOVR.VrCamera;
+using NuclearOption.PhysicalHUD;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -131,7 +133,8 @@ internal static class HudLayerRendering
             _clippedAnchor = FindEnabled(stack, NOUIManager.CockpitRendererCameraName) ?? _hudAnchor;
         }
 
-        var drawClipped = camera == _clippedAnchor;
+        var isPhysical3D = IsPhysical3DHudActive();
+        var drawClipped = !isPhysical3D && camera == _clippedAnchor;
         var drawHud = camera == _hudAnchor;
         if (!drawClipped && !drawHud) return;
 
@@ -141,21 +144,52 @@ internal static class HudLayerRendering
         var renderer = cameraData != null ? cameraData.scriptableRenderer : null;
         if (renderer == null) return;
 
+        var physicalHudCamera = drawHud && isPhysical3D ? GetSyncedPhysicalHudCamera(mainCamera) : null;
+
         if (drawClipped && drawHud)
         {
-            BothPass.Setup(context, ui.ClippedHudCamera, ui.CockpitHudCamera);
+            BothPass.Setup(context, ui.ClippedHudCamera, ui.CockpitHudCamera, physicalHudCamera);
             renderer.EnqueuePass(BothPass);
         }
         else if (drawClipped)
         {
-            ClippedPass.Setup(context, ui.ClippedHudCamera, null);
+            ClippedPass.Setup(context, ui.ClippedHudCamera, null, null);
             renderer.EnqueuePass(ClippedPass);
         }
         else
         {
-            HudPass.Setup(context, null, ui.CockpitHudCamera);
+            HudPass.Setup(context, null, ui.CockpitHudCamera, physicalHudCamera);
             renderer.EnqueuePass(HudPass);
         }
+    }
+
+    private static Camera? GetSyncedPhysicalHudCamera(Camera mainCamera)
+    {
+        var physicalRoot = SceneSingleton<PhysicalHUDRoot>.i;
+        var overlayCam = physicalRoot != null ? physicalRoot.HUDOverlayCamera : null;
+        if (overlayCam == null)
+            return null;
+
+        // Sync the disabled HUDOverlayCamera to the VR-tracked MainCamera pose with a wide FOV
+        // so a single non-stereo cull covers both eyes without colliding with URP's MainCamera cull.
+        var mainTransform = mainCamera.transform;
+        var overlayTransform = overlayCam.transform;
+        overlayTransform.SetPositionAndRotation(mainTransform.position, mainTransform.rotation);
+        overlayCam.stereoTargetEye = StereoTargetEyeMask.None;
+        overlayCam.nearClipPlane = mainCamera.nearClipPlane;
+        overlayCam.farClipPlane = mainCamera.farClipPlane;
+        overlayCam.fieldOfView = Mathf.Max(mainCamera.fieldOfView, 110f);
+        overlayCam.aspect = Mathf.Max(mainCamera.aspect, 1.0f);
+        return overlayCam;
+    }
+
+    private static bool IsPhysical3DHudActive()
+    {
+        if (!PhysicalHudVrPatch.ShouldRenderPhysicalHud || !PhysicalHudVrPatch.IsPhysical3DActive)
+            return false;
+
+        var physicalRoot = SceneSingleton<PhysicalHUDRoot>.i;
+        return physicalRoot != null && physicalRoot.gameObject.activeInHierarchy;
     }
 
     private static Camera? LastEnabled(List<Camera>? stack)
@@ -211,6 +245,9 @@ internal static class HudLayerRendering
         private sealed class PassData
         {
             public LayerData Clipped;
+            public LayerData PhysicalHud;
+            public bool HasMarkerDraw;
+            public PhysicalHudVrPatch.PendingMarkerDrawData MarkerDraw;
             public LayerData Hud;
 
             public Matrix4x4 AnchorView;
@@ -225,6 +262,7 @@ internal static class HudLayerRendering
         private ScriptableRenderContext _renderContext;
         private Camera? _clippedCamera;
         private Camera? _hudCamera;
+        private Camera? _physicalHudCamera;
 
         public HudLayersPass(string name)
         {
@@ -234,16 +272,17 @@ internal static class HudLayerRendering
             renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing;
         }
 
-        public void Setup(ScriptableRenderContext context, Camera? clippedCamera, Camera? hudCamera)
+        public void Setup(ScriptableRenderContext context, Camera? clippedCamera, Camera? hudCamera, Camera? physicalHudCamera)
         {
             _renderContext = context;
             _clippedCamera = clippedCamera;
             _hudCamera = hudCamera;
+            _physicalHudCamera = physicalHudCamera;
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
         {
-            if (_clippedCamera == null && _hudCamera == null) return;
+            if (_clippedCamera == null && _hudCamera == null && _physicalHudCamera == null) return;
 
             var resourceData = frameData.Get<UniversalResourceData>();
             var cameraData = frameData.Get<UniversalCameraData>();
@@ -265,11 +304,14 @@ internal static class HudLayerRendering
             }
 
             TryPrepareLayer(renderGraph, renderingData, cameraData.xr, _clippedCamera, sharedCull, out var clipped);
+            TryPrepareLayerWithMask(renderGraph, renderingData, cameraData.xr, _physicalHudCamera, PhysicalHudVrPatch.PhysicalHudLayerMask, out var physicalHud);
             TryPrepareLayer(renderGraph, renderingData, cameraData.xr, _hudCamera, sharedCull, out var hud);
-            if (!clipped.Valid && !hud.Valid) return;
+            if (!clipped.Valid && !physicalHud.Valid && !hud.Valid) return;
 
             using var builder = renderGraph.AddRasterRenderPass<PassData>(_passName, out var passData, _sampler);
             passData.Clipped = clipped;
+            passData.PhysicalHud = physicalHud;
+            passData.HasMarkerDraw = physicalHud.Valid && PhysicalHudVrPatch.TryGetPendingMarkerDraw(out passData.MarkerDraw);
             passData.Hud = hud;
 
             // In URP Render Graph, never call cameraData.IsCameraProjectionMatrixFlipped() or
@@ -289,6 +331,12 @@ internal static class HudLayerRendering
             {
                 builder.UseRendererList(clipped.Opaque);
                 builder.UseRendererList(clipped.Transparent);
+            }
+
+            if (physicalHud.Valid)
+            {
+                builder.UseRendererList(physicalHud.Opaque);
+                builder.UseRendererList(physicalHud.Transparent);
             }
 
             if (hud.Valid)
@@ -311,6 +359,25 @@ internal static class HudLayerRendering
                     cmd.DrawRendererList(data.Clipped.Transparent);
                 }
 
+                if (data.PhysicalHud.Valid)
+                {
+                    cmd.ClearRenderTarget(true, false, Color.clear);
+                    SetCameraGlobals(cmd, data.PhysicalHud.View, data.PhysicalHud.Proj, data.PhysicalHud.Near, data.PhysicalHud.Far, data.IsTargetFlipped);
+                    cmd.DrawRendererList(data.PhysicalHud.Opaque);
+                    cmd.DrawRendererList(data.PhysicalHud.Transparent);
+                    if (data.HasMarkerDraw && data.MarkerDraw.IsValid)
+                    {
+                        cmd.DrawMeshInstancedIndirect(
+                            data.MarkerDraw.Mesh,
+                            0,
+                            data.MarkerDraw.Material,
+                            0,
+                            data.MarkerDraw.ArgsBuffer,
+                            0,
+                            data.MarkerDraw.MatProps);
+                    }
+                }
+
                 if (data.Hud.Valid)
                 {
                     // CameraClearFlags.Depth on the overlay camera.
@@ -323,6 +390,77 @@ internal static class HudLayerRendering
                 // Restore the anchor camera's matrices and clip planes for any pass after this one.
                 SetCameraGlobals(cmd, data.AnchorView, data.AnchorProj, data.AnchorNear, data.AnchorFar, data.IsTargetFlipped);
             });
+        }
+
+        private bool TryPrepareLayerWithMask(
+            RenderGraph renderGraph,
+            UniversalRenderingData renderingData,
+            XRPass xr,
+            Camera? camera,
+            int cullingMask,
+            out LayerData layer)
+        {
+            layer = default;
+            if (camera == null || !TryGetStereoViewNonStereoCull(camera, xr, out var view, out var proj, out var cullingParams))
+            {
+                return false;
+            }
+
+            cullingParams.cullingMask = (uint)cullingMask;
+            var cull = _renderContext.Cull(ref cullingParams);
+            CreateLayerRendererLists(renderGraph, cull, renderingData, camera, cullingMask, out var opaque, out var transparent);
+            layer = new LayerData
+            {
+                Valid = true,
+                View = view,
+                Proj = proj,
+                Near = camera.nearClipPlane,
+                Far = camera.farClipPlane,
+                Opaque = opaque,
+                Transparent = transparent,
+            };
+            return true;
+        }
+
+        private static bool TryGetStereoViewNonStereoCull(
+            Camera camera,
+            XRPass xr,
+            out Matrix4x4 view,
+            out Matrix4x4 projection,
+            out ScriptableCullingParameters culling)
+        {
+            view = default;
+            projection = default;
+            culling = default;
+
+            if (!camera.TryGetCullingParameters(stereoAware: false, out culling))
+                return false;
+
+            if (!xr.enabled)
+            {
+                view = camera.worldToCameraMatrix;
+                projection = camera.projectionMatrix;
+                return true;
+            }
+
+            var display = GetRunningDisplay();
+            if (display == null || xr.multipassId >= display.GetRenderPassCount()) return false;
+
+            display.GetRenderPass(xr.multipassId, out var renderPass);
+            if (renderPass.GetRenderParameterCount() < 1) return false;
+
+            renderPass.GetRenderParameter(camera, 0, out var parameter);
+            view = parameter.view;
+            projection = parameter.projection;
+
+            var magnification = VrZoomController.Magnification;
+            if (magnification > 1f)
+            {
+                projection.m00 *= magnification;
+                projection.m11 *= magnification;
+            }
+
+            return true;
         }
 
         private bool TryPrepareLayer(
@@ -340,7 +478,7 @@ internal static class HudLayerRendering
             }
 
             var cull = sharedCull ?? _renderContext.Cull(ref cullingParams);
-            CreateLayerRendererLists(renderGraph, cull, renderingData, camera, out var opaque, out var transparent);
+            CreateLayerRendererLists(renderGraph, cull, renderingData, camera, camera.cullingMask, out var opaque, out var transparent);
             layer = new LayerData
             {
                 Valid = true,
@@ -359,10 +497,10 @@ internal static class HudLayerRendering
             CullingResults culling,
             UniversalRenderingData renderingData,
             Camera camera,
+            int mask,
             out RendererListHandle opaqueList,
             out RendererListHandle transparentList)
         {
-            var mask = camera.cullingMask;
 
             var opaqueDrawing = CreateDrawingSettings(renderingData.perObjectData, renderingData.supportsDynamicBatching, camera, SortingCriteria.CommonOpaque);
             var opaqueFiltering = new FilteringSettings(RenderQueueRange.opaque, mask);
