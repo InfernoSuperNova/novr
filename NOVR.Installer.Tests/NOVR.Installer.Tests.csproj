@@ -5,7 +5,7 @@
     <InstallerTargetFramework Condition="'$(InstallerTargetFramework)' == ''">net10.0</InstallerTargetFramework>
     <TargetFramework>$(InstallerTargetFramework)</TargetFramework>
     <RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>
-    <SelfContained>true</SelfContained>
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>

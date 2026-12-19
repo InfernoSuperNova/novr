@@ -20,9 +20,9 @@
 
     <InvariantGlobalization>true</InvariantGlobalization>
 
-    <!-- Self-contained single-file executable -->
-    <SelfContained>true</SelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
+    <!-- Self-contained single-file executable when a RuntimeIdentifier is specified (e.g. publish) -->
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
+    <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
 
     <PublishReadyToRun>false</PublishReadyToRun>

@@ -173,7 +173,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             Status = "Could not check latest NOVR release.";
             var hint = ex is HttpRequestException
-                ? "Check your internet connection, proxy settings, or GitHub API rate limit and click Rescan or try again."
+                ? "Check your internet connection, proxy settings, or GitHub API rate limit, then click Install or Repair / Update to retry."
                 : "You can still select your game folder or retry.";
             Details = BuildDetails(GameInfo) + Environment.NewLine + ex.Message + Environment.NewLine + hint;
         }

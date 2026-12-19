@@ -382,7 +382,7 @@ internal static class Program
 
     private static async Task TestLiveGitHubEndToEndAsync()
     {
-        var root = Path.Combine(@"C:\Temp", "novr-installer-e2e");
+        var root = Path.Combine(Path.GetTempPath(), "novr-installer-e2e");
         CleanupDir(root);
         Directory.CreateDirectory(root);
 
