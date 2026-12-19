@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection.Emit;
+using Rewired;
 using HarmonyLib;
 using NOVR.VrUi;
 using UnityEngine;
@@ -22,11 +24,53 @@ internal static class DynamicMapVrCursorPatch
             var cursor = VrUiCursor.I;
             if (cursor != null && cursor.IsActive)
             {
-                cursor.SimulateLeftClick();
+                if (!cursor.TryClickMapMfd(fromSelect: true))
+                    cursor.SimulateLeftClick();
                 return false;
             }
             return true;
         }
+    }
+
+    [HarmonyPatch(typeof(global::DynamicMap), "MapControls")]
+    private static class MapMfdFirePatch
+    {
+        private static void Postfix()
+        {
+            if (GameManager.playerInput?.GetButtonDown("Fire") == true)
+                VrUiCursor.I?.TryClickMapMfd(fromSelect: false);
+        }
+    }
+
+    [HarmonyPatch(typeof(global::CombatHUD), "TargetSelect")]
+    private static class MapMfdSelectReleasePatch
+    {
+        private static bool Prefix() => VrUiCursor.I?.ConsumeMapMfdSelectRelease() != true;
+    }
+
+    [HarmonyPatch(typeof(global::PilotPlayerState), "PlayerControls")]
+    private static class GameplayFireDuringMapGazePatch
+    {
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var readButton = AccessTools.Method(typeof(Player), nameof(Player.GetButton), new[] { typeof(string) });
+            var readFlightFire = AccessTools.Method(typeof(GameplayFireDuringMapGazePatch), nameof(ReadFlightFire));
+            CodeInstruction? previous = null;
+            foreach (var instruction in instructions)
+            {
+                if (previous?.opcode == OpCodes.Ldstr && Equals(previous.operand, "Fire") &&
+                    instruction.Calls(readButton))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = readFlightFire;
+                }
+                yield return instruction;
+                previous = instruction;
+            }
+        }
+
+        private static bool ReadFlightFire(Player player, string action) =>
+            VrUiCursor.I?.IsMapGazeActive != true && player.GetButton(action);
     }
 
     // Patches map boundary checking to project VR cursor onto the map background RectTransform.

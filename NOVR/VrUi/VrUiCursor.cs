@@ -74,6 +74,8 @@ public class VrUiCursor: NOVRBehaviour
     private Mouse? _realMouse;
     private bool _mapWasMaximized;
     private bool _mapMouseHasMoved;
+    private int _lastMapMfdHotkeyFrame = -1;
+    private bool _mapMfdSelectCaptured;
     private bool _isOffscreen;
     private Canvas? _activeCanvas;
     private bool _hasActiveCanvas;
@@ -227,6 +229,10 @@ public class VrUiCursor: NOVRBehaviour
     private void Update()
     {
         SendUpdateToSelectedObject();
+
+        if (_mapMfdSelectCaptured && GameManager.playerInput is { } input &&
+            !input.GetButton("Select") && !input.GetButtonUp("Select"))
+            _mapMfdSelectCaptured = false;
 
         if (!Application.isFocused)
         {
@@ -484,29 +490,7 @@ public class VrUiCursor: NOVRBehaviour
         ped.delta = Vector2.zero;
         ped.button = PointerEventData.InputButton.Left;
 
-        // Raycast every active raycaster under the root canvas, highest sortingOrder first:
-        // runtime-spawned nested canvases (e.g. TMP_Dropdown lists at order 30000) carry their
-        // own GraphicRaycaster that the parent canvas's raycaster cannot see.
-        _raycastResults.Clear();
-        _raycasterBuffer.Clear();
-        _activeCanvas.rootCanvas.GetComponentsInChildren(false, _raycasterBuffer);
-        _raycasterBuffer.Sort(static (a, b) =>
-        {
-            var canvasA = a.GetComponent<Canvas>();
-            var canvasB = b.GetComponent<Canvas>();
-            var orderA = canvasA != null ? canvasA.sortingOrder : 0;
-            var orderB = canvasB != null ? canvasB.sortingOrder : 0;
-            return orderB.CompareTo(orderA);
-        });
-        for (var i = 0; i < _raycasterBuffer.Count; i++)
-        {
-            var raycaster = _raycasterBuffer[i];
-            if (raycaster == null || !raycaster.isActiveAndEnabled) continue;
-
-            raycaster.Raycast(ped, _raycastResults);
-            if (_raycastResults.Count > 0)
-                break;
-        }
+        RaycastPointer(_activeCanvas, ped);
 
         // Get the event root (the ancestor that has Selectable or IPointerClickHandler)
         GameObject? current = null;
@@ -631,6 +615,99 @@ public class VrUiCursor: NOVRBehaviour
         }
 
         _wasLeftDown = isLeftDown;
+    }
+
+    private void RaycastPointer(Canvas canvas, PointerEventData ped)
+    {
+        // Raycast every active raycaster under the root canvas, highest sortingOrder first:
+        // runtime-spawned nested canvases (e.g. TMP_Dropdown lists at order 30000) carry their
+        // own GraphicRaycaster that the parent canvas's raycaster cannot see.
+        _raycastResults.Clear();
+        _raycasterBuffer.Clear();
+        canvas.rootCanvas.GetComponentsInChildren(false, _raycasterBuffer);
+        _raycasterBuffer.Sort(static (a, b) =>
+        {
+            var canvasA = a.GetComponent<Canvas>();
+            var canvasB = b.GetComponent<Canvas>();
+            var orderA = canvasA != null ? canvasA.sortingOrder : 0;
+            var orderB = canvasB != null ? canvasB.sortingOrder : 0;
+            return orderB.CompareTo(orderA);
+        });
+        for (var i = 0; i < _raycasterBuffer.Count; i++)
+        {
+            var raycaster = _raycasterBuffer[i];
+            if (raycaster == null || !raycaster.isActiveAndEnabled) continue;
+
+            raycaster.Raycast(ped, _raycastResults);
+            if (_raycastResults.Count > 0)
+                break;
+        }
+    }
+
+    internal bool IsMapGazeActive =>
+        Application.isFocused && isActiveAndEnabled && _texture != null && UiCamera != null &&
+        global::DynamicMap.mapMaximized && !_controllerModeActive &&
+        !ModConfiguration.Instance.MouseCursorFollowsHead.Value &&
+        !_mapMouseHasMoved && IsRealCursorVisible() &&
+        (!_mapWasMaximized || _realMouse == null || _realMouse.delta.ReadValue().sqrMagnitude == 0f);
+
+    internal bool TryClickMapMfd(bool fromSelect)
+    {
+        if (!IsMapGazeActive) return false;
+        if (_lastMapMfdHotkeyFrame == Time.frameCount)
+        {
+            _mapMfdSelectCaptured |= fromSelect;
+            return true;
+        }
+
+        var eventSystem = EventSystem.current;
+        if (eventSystem == null) return false;
+
+        // MapControls can run before the cursor's Update. Probe using the current head pose.
+        UpdateCursorAngles(followsHead: false, useMapGaze: true);
+        Vector2 screenPoint = GetScreenPoint();
+        if (_isOffscreen || !_hasActiveCanvas || _activeCanvas == null) return false;
+
+        var press = new PointerEventData(eventSystem)
+        {
+            position = screenPoint,
+            pressPosition = screenPoint,
+            button = PointerEventData.InputButton.Left,
+            clickCount = 1,
+            clickTime = Time.unscaledTime,
+            eligibleForClick = true,
+        };
+        RaycastPointer(_activeCanvas, press);
+        if (_raycastResults.Count == 0) return false;
+        var hit = _raycastResults[0];
+        var clickTarget = ExecuteEvents.GetEventHandler<IPointerClickHandler>(hit.gameObject);
+        if (clickTarget == null || clickTarget.GetComponentInParent<global::VirtualMFD>() == null)
+            return false;
+        if (clickTarget.TryGetComponent<Selectable>(out var selectable) &&
+            (!selectable.isActiveAndEnabled || !selectable.IsInteractable()))
+            return false;
+
+        _lastMapMfdHotkeyFrame = Time.frameCount;
+        _mapMfdSelectCaptured |= fromSelect;
+
+        // If the same physical button is also left click, let the normal pointer release click once.
+        if (_realMouse?.leftButton.wasPressedThisFrame == true) return true;
+
+        press.pointerCurrentRaycast = press.pointerPressRaycast = hit;
+        press.pointerPress = clickTarget;
+        press.rawPointerPress = hit.gameObject;
+        ExecuteEvents.ExecuteHierarchy(clickTarget, press, ExecuteEvents.pointerDownHandler);
+        ExecuteEvents.ExecuteHierarchy(clickTarget, press, ExecuteEvents.pointerUpHandler);
+        ExecuteEvents.Execute(clickTarget, press, ExecuteEvents.pointerClickHandler);
+        return true;
+    }
+
+    internal bool ConsumeMapMfdSelectRelease()
+    {
+        if (!_mapMfdSelectCaptured || GameManager.playerInput?.GetButtonUp("Select") != true)
+            return false;
+        _mapMfdSelectCaptured = false;
+        return true;
     }
 
     // Takes over dragging for controls that opt out of the drag threshold (sliders, scrollbars).
