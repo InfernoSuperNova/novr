@@ -39,6 +39,7 @@ public class UIBehaviorPatcher : NOVRBehaviour
     private static Dictionary<Component, Type> _toPatch_component = new();
     private static Dictionary<string, List<Type>> _toPatch_name = new();
     private static List<GameObject> _toReactivate = new();
+    private static readonly List<KeyValuePair<Component, Type>> _deferredComponentPatches = new();
 
 
     static UIBehaviorPatcher()
@@ -97,8 +98,10 @@ public class UIBehaviorPatcher : NOVRBehaviour
     {
         if (_toReactivate.Count > 0)
         {
-            foreach (var go in _toReactivate.Where(go => go != null))
+            for (var i = 0; i < _toReactivate.Count; i++)
             {
+                var go = _toReactivate[i];
+                if (go == null) continue;
                 Debug.Log($"UIBehaviorPatcher: Reactivating {go.name}");
                 go.SetActive(true);
             }
@@ -106,40 +109,46 @@ public class UIBehaviorPatcher : NOVRBehaviour
             _toReactivate.Clear();
         }
 
-        var deferredComponentPatches = new List<KeyValuePair<Component, Type>>();
-        foreach (var kvp in _toPatch_component)
+        if (_toPatch_component.Count > 0)
         {
-            Debug.Log($"UIBehaviorPatcher: Adding {kvp.Value.Name} to {kvp.Key.name} (component patch)");
-            if (kvp.Key.name == "" || kvp.Key.name == null)
+            _deferredComponentPatches.Clear();
+            foreach (var kvp in _toPatch_component)
             {
-                Debug.LogWarning($"Component not loaded fully?");
-                return;
-            }
-            var comp = kvp.Key;
-            var toAdd = kvp.Value;
-            if (comp is ControlMapper controlMapper)
-            {
-                var canvas = FindChildByName(controlMapper.transform, "Canvas");
-                if (canvas == null)
+                Debug.Log($"UIBehaviorPatcher: Adding {kvp.Value.Name} to {kvp.Key.name} (component patch)");
+                if (kvp.Key.name == "" || kvp.Key.name == null)
                 {
-                    Debug.LogWarning("UIBehaviorPatcher: ControlMapper Canvas child is not ready; deferring patch.");
-                    deferredComponentPatches.Add(kvp);
+                    Debug.LogWarning($"Component not loaded fully?");
+                    return;
+                }
+                var comp = kvp.Key;
+                var toAdd = kvp.Value;
+                if (comp is ControlMapper controlMapper)
+                {
+                    var canvas = FindChildByName(controlMapper.transform, "Canvas");
+                    if (canvas == null)
+                    {
+                        Debug.LogWarning("UIBehaviorPatcher: ControlMapper Canvas child is not ready; deferring patch.");
+                        _deferredComponentPatches.Add(kvp);
+                        continue;
+                    }
+
+                    if (!canvas.gameObject.TryGetComponent(toAdd, out Component _))
+                        AddAndBounceIfActive(canvas.gameObject, toAdd);
                     continue;
                 }
 
-                if (!canvas.gameObject.TryGetComponent(toAdd, out Component _))
-                    AddAndBounceIfActive(canvas.gameObject, toAdd);
-                continue;
+                if (!comp.gameObject.TryGetComponent(toAdd, out Component _))
+                {
+                    AddAndBounceIfActive(comp.gameObject, toAdd);
+                }
             }
-
-            if (!comp.gameObject.TryGetComponent(toAdd, out Component _))
+            _toPatch_component.Clear();
+            for (var i = 0; i < _deferredComponentPatches.Count; i++)
             {
-                AddAndBounceIfActive(comp.gameObject, toAdd);
+                var kvp = _deferredComponentPatches[i];
+                _toPatch_component[kvp.Key] = kvp.Value;
             }
         }
-        _toPatch_component.Clear();
-        foreach (var kvp in deferredComponentPatches)
-            _toPatch_component[kvp.Key] = kvp.Value;
 
 
         if (_toPatch_name.Count > 0)

@@ -1,4 +1,3 @@
-using System.Reflection;
 using HarmonyLib;
 using NOVR.PatchHelper;
 using UnityEngine;
@@ -9,7 +8,8 @@ internal static class FlightHudPatch
 {
     private const float HudDistance = 1000.0f;
     private const float VelocityVectorProjectionDistance = 1000.0f;
-    private static readonly FieldInfo CockpitTransformField = AccessTools.Field(typeof(global::FlightHud), "cockpitTransform");
+    private static readonly AccessTools.FieldRef<global::FlightHud, Transform> CockpitTransformRef =
+        AccessTools.FieldRefAccess<global::FlightHud, Transform>("cockpitTransform");
 
     
     [PatchPostfix(typeof(FlightHud), "Update")]
@@ -19,7 +19,7 @@ internal static class FlightHudPatch
         if (velocityVector == null)
             return;
 
-        var cockpitTransform = (Transform)CockpitTransformField.GetValue(__instance);
+        var cockpitTransform = CockpitTransformRef(__instance);
         // 0.35 removed FlightHud.cockpitRB; the game now reads aircraft.cockpit.rb directly.
         // Explicit Unity null checks: ?. skips UnityEngine.Object's destroyed-object check.
         var aircraft = __instance.CurrentAircraft;

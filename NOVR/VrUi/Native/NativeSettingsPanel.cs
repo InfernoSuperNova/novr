@@ -250,6 +250,24 @@ public class NativeSettingsPanel : MonoBehaviour
         AddFloatRow("Cloud Detail", () => PlayerSettings.graphics.CloudDetail, value => PlayerSettings.graphics.CloudDetail = value, 0f, 1f, 0.05f, value => $"{value * 100f:0}%");
         AddToggleRow("Grass", () => PlayerSettings.DetailSettings.GrassEnabled, value => PlayerSettings.DetailSettings.GrassEnabled = value);
         AddFloatRow("Tree Distance", () => PlayerSettings.DetailSettings.TreeRangeMultiplier, value => PlayerSettings.DetailSettings.TreeRangeMultiplier = value, DetailSettings.TreeRangeMultiplierMin, DetailSettings.TreeRangeMultiplierMax, 0.1f, value => $"{value:0.0}");
+        AddFloatRow(
+            "VR Render Scale",
+            () => ModConfiguration.Instance.RenderScale.Value,
+            value =>
+            {
+                var current = ModConfiguration.Instance.RenderScale.Value;
+                var rounded = Mathf.Round(value * 20f) / 20f;
+                // URP snaps values within 0.05 of 1.0 back to 1.0, and |1.05f - 1.0f| = 0.04999995f < 0.05f.
+                if (Mathf.Approximately(rounded, 1.05f))
+                {
+                    rounded = rounded > current ? 1.10f : 1.00f;
+                }
+                ModConfiguration.Instance.RenderScale.Value = rounded;
+            },
+            0.50f,
+            1.20f,
+            0.05f,
+            value => $"{value * 100f:0}%");
         AddActionRow("Graphics Defaults", "RESET", ResetGraphicsSettings);
     }
 
@@ -796,6 +814,8 @@ public class NativeSettingsPanel : MonoBehaviour
 
         PlayerSettings.graphics.Clear();
         PlayerSettings.DetailSettings.Clear();
+        if (ModConfiguration.Instance != null)
+            ModConfiguration.Instance.RenderScale.Value = 1.0f;
         ApplyAndRefresh();
     }
 
