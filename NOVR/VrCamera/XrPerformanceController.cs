@@ -9,8 +9,7 @@ namespace NOVR.VrCamera;
 
 /// <summary>
 /// Applies Unity 6.3 URP and cockpit MFD performance optimizations:
-/// disables shadows/MSAA on TargetCamera(Clone), syncs cockpit MFD cameras to 30 Hz while
-/// TargetCam/LandingCam is active (or 20 Hz for TacScreen alone once cockpit boot finishes),
+/// limits video to 30 Hz with stall recovery, keeps the map at 20 Hz,
 /// and applies URP render scale from <see cref="ModConfiguration"/>.
 /// </summary>
 public sealed class XrPerformanceController : MonoBehaviour
@@ -23,17 +22,14 @@ public sealed class XrPerformanceController : MonoBehaviour
         TacScreen,
     }
 
-    // 30 Hz while TargetCam/LandingCam video is active; 20 Hz when only TacScreen is active
-    // (matching TacScreen.Update()'s 0.05s content update interval).
-    private const float TargetCamIntervalSeconds = 1f / 30f;
-    private const float TacScreenIntervalSeconds = 0.05f;
+    private readonly DisplayCadence _video = new();
+    private readonly DisplayCadence _map = new();
     private const int MaxCachedCameraRoles = 128;
 
     private static XrPerformanceController? _instance;
 
     private UniversalRenderPipelineAsset? _appliedUrpAsset;
     private float _defaultRenderScale = 1.0f;
-    private float _nextMfdRenderTime = float.NegativeInfinity;
 
     private readonly Dictionary<int, CameraRole> _cameraRoles = new();
     private readonly Dictionary<Camera, (UniversalAdditionalCameraData? uacd, bool renderShadows, bool allowMsaa)> _targetCameraDefaults = new();
@@ -71,12 +67,56 @@ public sealed class XrPerformanceController : MonoBehaviour
         }
     }
 
+    internal static void RegisterDisplayCamera(Camera camera, bool overlay)
+    {
+        if (_instance == null) return;
+        _instance._cameraRoles[camera.GetInstanceID()] = overlay ? CameraRole.TargetCamUi : CameraRole.TargetCam;
+    }
+
+    // unscaledDeltaTime describes the previous frame. Group by the previous
+    // render decision to compare frame pacing with and without the video pass.
+    private int _frame = -1;
+    private bool _videoScheduled;
+    private float _videoTime, _otherTime;
+    private int _videoFrames, _otherFrames;
+
+    private void RecordFrame(bool scheduleVideo)
+    {
+        var frame = Time.frameCount;
+        if (frame == _frame)
+        {
+            _videoScheduled |= scheduleVideo;
+            return;
+        }
+        if (frame == _frame + 1)
+        {
+            if (_videoScheduled)
+            {
+                _videoTime += Time.unscaledDeltaTime;
+                _videoFrames++;
+            }
+            else
+            {
+                _otherTime += Time.unscaledDeltaTime;
+                _otherFrames++;
+            }
+        }
+        _frame = frame;
+        _videoScheduled = scheduleVideo;
+        if (_videoTime + _otherTime < 5f) return;
+        if (_videoFrames > 0)
+            Debug.Log($"[NOVR.Perf] Frame intervals with video {_videoFrames} frames {_videoTime * 1000 / _videoFrames:F1} ms, " +
+                      $"without {_otherFrames} frames {_otherTime * 1000 / Mathf.Max(1, _otherFrames):F1} ms");
+        _videoTime = _otherTime = 0;
+        _videoFrames = _otherFrames = 0;
+    }
+
     private void FilterAndOptimizeCameras(List<Camera> cameras)
     {
         if (cameras == null || cameras.Count == 0)
             return;
 
-        var hasMfdCamera = false;
+        var hasMap = false;
         var hasTargetCam = false;
         for (var i = 0; i < cameras.Count; i++)
         {
@@ -86,7 +126,7 @@ public sealed class XrPerformanceController : MonoBehaviour
             var role = GetCameraRole(cam);
             if (role == CameraRole.None) continue;
 
-            hasMfdCamera = true;
+            if (role == CameraRole.TacScreen) hasMap = true;
             if (role == CameraRole.TargetCam)
             {
                 hasTargetCam = true;
@@ -94,32 +134,46 @@ public sealed class XrPerformanceController : MonoBehaviour
             }
         }
 
-        if (!hasMfdCamera || BootHandler.IsBooting)
-            return;
-
-        // Use unscaledTime so MFDs never freeze when paused (timeScale == 0) or slow-mo.
-        // Deadline accumulator averages the exact 30/20 Hz cadence at any headset refresh rate
-        // (72/80/90/120 Hz) instead of rounding down to whole headset frames.
+        if (BootHandler.IsBooting) return;
         var now = Time.unscaledTime;
-        var interval = hasTargetCam ? TargetCamIntervalSeconds : TacScreenIntervalSeconds;
-        if (now + interval < _nextMfdRenderTime)
-            _nextMfdRenderTime = float.NegativeInfinity;
-
-        if (now >= _nextMfdRenderTime)
-        {
-            _nextMfdRenderTime += interval;
-            if (_nextMfdRenderTime <= now)
-                _nextMfdRenderTime = now + interval;
-            return;
-        }
+        var dt = Time.unscaledDeltaTime;
+        var videoDue = _video.Due(Time.frameCount, now, dt, hasTargetCam, true);
+        var mapDue = _map.Due(Time.frameCount, now, dt, hasMap, false);
+        RecordFrame(videoDue);
+        if (!hasMap && !hasTargetCam) return;
 
         for (var i = cameras.Count - 1; i >= 0; i--)
         {
             var cam = cameras[i];
             if (cam == null) continue;
 
-            if (GetCameraRole(cam) != CameraRole.None)
+            var role = GetCameraRole(cam);
+            var skip = role switch
+            {
+                CameraRole.TacScreen => !mapDue,
+                CameraRole.TargetCam or CameraRole.TargetCamUi => hasTargetCam && !videoDue,
+                _ => false
+            };
+            if (skip)
                 cameras.RemoveAt(i);
+        }
+    }
+
+    // Extremely narrow video projections can request high-detail meshes
+    // across the entire view distance. Limit only the offscreen LOD calculation.
+    [HarmonyPatch(typeof(UniversalRenderer), nameof(UniversalRenderer.SetupCullingParameters))]
+    private static class VideoLodPatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix(ref ScriptableCullingParameters __0, ref CameraData __1)
+        {
+            var cam = __1.camera;
+            if (cam == null || cam.targetTexture == null || _instance?.GetCameraRole(cam) != CameraRole.TargetCam)
+                return;
+            var lod = __0.lodParameters;
+            if (lod.isOrthographic || lod.fieldOfView >= 30f) return;
+            lod.fieldOfView = 30f;
+            __0.lodParameters = lod;
         }
     }
 
