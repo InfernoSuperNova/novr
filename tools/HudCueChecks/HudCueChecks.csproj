@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <SkipNuclearOptionReferences>true</SkipNuclearOptionReferences>
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Mono.Cecil" HintPath="$(NuclearOptionBepInExCoreDir)/Mono.Cecil.dll" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(NuclearOptionManagedDir)/UnityEngine.CoreModule.dll" />
+    <Compile Include="../../NOVR/VrUi/Components/PitchLadderGeometry.cs" Link="PitchLadderGeometry.cs" />
+  </ItemGroup>
+  <Target Name="CheckGameInstall" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(NuclearOptionManagedDir)/UnityEngine.CoreModule.dll')" Text="Set NuclearOptionGameDir to the installed game directory." />
+    <Error Condition="!Exists('$(NuclearOptionBepInExCoreDir)/Mono.Cecil.dll')" Text="The game installation needs BepInEx/core/Mono.Cecil.dll." />
+  </Target>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>
