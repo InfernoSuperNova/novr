@@ -1,102 +1,76 @@
+using NOVR.VrUi.HarmonyPatches;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace NOVR.VrUi.SpecialBehavior;
 
+[DefaultExecutionOrder(200)]
 public class NOVRFlightHudBehavior : UIRenderedCanvasBehavior
 {
+    private readonly VisorPose _pose = new();
+    private Transform? _aircraftHud;
+    internal Quaternion Orientation => _pose.Sample(APIBus.CockpitHudCamera.transform.rotation,
+        ModConfiguration.Instance.TargetDesignatorOvershoot.Value, Time.frameCount, Time.unscaledDeltaTime);
+    internal static float Radius => ModConfiguration.Instance.VisorDistance.Value;
+
     public override void Awake()
     {
         base.Awake();
-        var hudcenter = FindChildStartingWith(transform, "HUDCenter");
-        if (hudcenter != null) hudcenter.gameObject.AddComponent(typeof(NoVrHudBehavior));
-        
-        var hmdcenter = FindChildStartingWith(transform, "HMDCenter");
-        if (hmdcenter != null) hmdcenter.gameObject.AddComponent(typeof(NOVRHMDBehavior));
-        
-        if (hudcenter != null)
+        var hud = _aircraftHud = transform.Find("HUDCenter");
+        var visor = transform.Find("HMDCenter");
+        if (hud != null && visor != null)
         {
-            MoveHmdPanelToHud("TopRightPanel", hudcenter, new Vector3(330, 290, 0f), new Vector3(0.6f, 0.6f, 0.6f));
-            MoveHmdPanelToHud("LowerLeftPanel", hudcenter, new Vector3(-400f, 80f, 0f), new Vector3(0.6f, 0.6f, 0.6f));
+            visor.gameObject.AddComponent<NOVRHMDBehavior>();
+            var map = visor.Find("LowerLeftPanel");
+            if (map != null)
+            {
+                // Place the actual map pivot, not the lower-left corner of its panel.
+                if (map is RectTransform rect) rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f);
+                map.localScale = Vector3.one * .6f;
+                var anchor = map.Find("HUDMapAnchor");
+                map.localPosition = new Vector3(-435, -245, 0) -
+                                    (anchor == null ? Vector3.zero : anchor.localPosition * .6f);
+                HideBackground(map);
+            }
+
+            var panel = visor.Find("TopRightPanel");
+            if (panel != null)
+            {
+                panel.SetParent(hud, false);
+                panel.localPosition = Vector3.zero;
+                panel.localScale = Vector3.one;
+                HideBackground(panel);
+                HideBackground(panel.Find("PowerPanel"));
+                HideBackground(panel.Find("PowerPanel/chargeBarBackground"));
+            }
+
+            hud.gameObject.AddComponent<NoVrHudBehavior>().Initialize(hud, visor, panel);
+            var compass = hud.Find("compass");
+            if (compass != null && compass.TryGetComponent<RawImage>(out var tape))
+                tape.gameObject.AddComponent<BearingLadder>();
         }
 
-        var targetDesignator = FindChildStartingWith(transform, "targetDesignator");
-        if (targetDesignator != null) targetDesignator.gameObject.AddComponent(typeof(NOVRTargetDesignatorBehavior));
+        var target = FindChildStartingWith(transform, "targetDesignator");
+        if (target != null) target.gameObject.AddComponent<NOVRTargetDesignatorBehavior>();
+        if (!TryGetComponent<PitchCompassBehavior>(out _)) gameObject.AddComponent<PitchCompassBehavior>();
+    }
 
-        if (!gameObject.TryGetComponent<PitchCompassBehavior>(out _))
-        {
-            gameObject.AddComponent<PitchCompassBehavior>();
-        }
+    private void LateUpdate() => PlaceAircraftHud(APIBus.CockpitHudCamera.transform.position);
 
-        // var velocityVector = FindChildStartingWith(transform, "velocityVector");
-        // if (velocityVector != null) velocityVector.gameObject.AddComponent(typeof(NOVRVelocityVectorBehavior));
-    }
-    
-    private void Update()
+    // Restore the parents after FlightHud writes desktop positions. Cues
+    // placed in world space later in the frame must see this same anchor.
+    internal void PlaceAircraftHud(Vector3 eyePosition) => PlaceAircraftHud(transform, _aircraftHud, eyePosition);
+
+    internal static void PlaceAircraftHud(Transform canvas, Transform? aircraftHud, Vector3 eyePosition)
     {
-        transform.position = new Vector3(0f, 0f, 1000f);
-        transform.rotation = Quaternion.identity;
+        var origin = eyePosition + Vector3.forward * HudCueProjection.Radius;
+        canvas.SetPositionAndRotation(origin, Quaternion.identity);
+        if (aircraftHud != null)
+            aircraftHud.SetPositionAndRotation(origin, Quaternion.identity);
     }
-    
-    private void MoveHmdPanelToHud(string panelName, Transform noVrHudParent, Vector3 localPosition, Vector3 localScale)
+
+    private static void HideBackground(Transform? panel)
     {
-        if (noVrHudParent == null)
-            return;
-        
-        var panel = FindChildStartingWith(transform, panelName);
-        if (panel == null)
-            return;
-        
-        panel.SetParent(noVrHudParent, false);
-        panel.localPosition = localPosition;
-        panel.localEulerAngles = Vector3.zero;
-        panel.localScale = localScale;
-        MakePanelInvisible(panel);
-        
-        if (panelName == "TopRightPanel")
-        {
-            PositionTopRightPanelChildren(panel);
-        }
-    }
-    
-    private static void MakePanelInvisible(Transform panel)
-    {
-        var image = panel.GetComponent<Image>();
-        if (image != null)
-            image.enabled = false;
-    }
-    
-    private static void MakeChildImageInvisible(Transform parent, string childName)
-    {
-        var child = FindChildStartingWith(parent, childName);
-        if (child == null)
-            return;
-        
-        var image = child.GetComponent<Image>();
-        if (image != null)
-            image.enabled = false;
-    }
-    
-    
-    private static void PositionTopRightPanelChildren(Transform topRightPanel)
-    {
-        SetChildLocalPosition(topRightPanel, "countermeasuresBackground", new Vector3(-750f, -55f, 0f));
-        SetChildLocalPosition(topRightPanel, "weaponPanel", new Vector3(-100f, -55f, 0f));
-        SetChildLocalPosition(topRightPanel, "PowerPanel", new Vector3(-350f, -80f, 0f));
-        var powerPanel = FindChildStartingWith(topRightPanel, "PowerPanel");
-        if (powerPanel == null)
-            return;
-        
-        MakePanelInvisible(powerPanel);
-        MakeChildImageInvisible(powerPanel, "chargeBarBackground");
-    }
-    
-    private static void SetChildLocalPosition(Transform parent, string childName, Vector3 localPosition)
-    {
-        var child = FindChildStartingWith(parent, childName);
-        if (child == null)
-            return;
-        
-        child.localPosition = localPosition;
+        if (panel != null && panel.TryGetComponent<Image>(out var image)) image.enabled = false;
     }
 }

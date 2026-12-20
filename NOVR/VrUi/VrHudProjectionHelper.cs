@@ -4,7 +4,7 @@ namespace NOVR.VrUi.HarmonyPatches;
 
 internal static class VrHudProjectionHelper
 {
-    public const float HudDistance = 1000.0f;
+    public const float HudDistance = HudCueProjection.Radius;
     private const float VrViewportHorizontalDegrees = 50.0f;
     private const float VrViewportVerticalDegrees = 50.0f;
     private const float VrViewportHalfHorizontalDegrees = VrViewportHorizontalDegrees * 0.5f;
@@ -18,12 +18,9 @@ internal static class VrHudProjectionHelper
         if (mainCamera == null || cockpitHudCamera == null)
             return false;
 
-        var mainCameraLocal = mainCamera.transform.InverseTransformPoint(worldPosition);
-        if (mainCameraLocal.z <= 0.0f)
-            return false;
-
-        hudPosition = cockpitHudCamera.transform.TransformPoint(mainCameraLocal).normalized * HudDistance;
-        return true;
+        var camera = cockpitHudCamera.transform;
+        return HudCueProjection.TryProject(mainCamera.transform.InverseTransformPoint(worldPosition),
+            camera.position, camera.rotation, out hudPosition);
     }
 
     public static bool TryProjectDirectionToCockpitHud(Vector3 worldPosition, out Vector3 hudPosition)
@@ -38,7 +35,7 @@ internal static class VrHudProjectionHelper
         if (mainCameraLocal.sqrMagnitude <= Mathf.Epsilon)
             return false;
 
-        hudPosition = cockpitHudCamera.transform.TransformPoint(mainCameraLocal).normalized * HudDistance;
+        hudPosition = cockpitHudCamera.transform.position + cockpitHudCamera.transform.TransformDirection(mainCameraLocal).normalized * HudDistance;
         return true;
     }
 
@@ -54,7 +51,7 @@ internal static class VrHudProjectionHelper
         var directionToTarget = worldPosition - mainCamera.transform.position;
         if (directionToTarget.sqrMagnitude <= Mathf.Epsilon)
         {
-            hudPosition = cockpitHudCamera.transform.forward * HudDistance;
+            hudPosition = cockpitHudCamera.transform.position + cockpitHudCamera.transform.forward * HudDistance;
             return false;
         }
 
@@ -78,7 +75,7 @@ internal static class VrHudProjectionHelper
         }
 
         var pinnedLocalDirection = DirectionFromYawPitch(pinnedYawDegrees, pinnedPitchDegrees);
-        hudPosition = cockpitHudCamera.transform.TransformDirection(pinnedLocalDirection).normalized * HudDistance;
+        hudPosition = cockpitHudCamera.transform.position + cockpitHudCamera.transform.TransformDirection(pinnedLocalDirection).normalized * HudDistance;
         arrowAngle = Mathf.Atan2(targetPitchDegrees, targetYawDegrees);
         return screenEdge;
     }

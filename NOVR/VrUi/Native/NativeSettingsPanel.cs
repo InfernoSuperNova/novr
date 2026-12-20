@@ -607,6 +607,13 @@ public class NativeSettingsPanel : MonoBehaviour
         AddToggleRow("Lag PIP", () => PlayerSettings.lagPip, value => SetHudBool("LagPip", value, static assigned => PlayerSettings.lagPip = assigned));
         AddToggleRow("Range Circle", () => PlayerSettings.rangeCircle, value => SetHudBool("RangeCircle", value, static assigned => PlayerSettings.rangeCircle = assigned));
         AddToggleRow("Gauges", () => PlayerSettings.gauges, value => SetHudBool("Gauges", value, static assigned => PlayerSettings.gauges = assigned));
+        AddToggleRow("HMD Pitch Ladder", () => ModConfiguration.Instance.ShowHmdPitchLadder.Value,
+            value => ModConfiguration.Instance.ShowHmdPitchLadder.Value = value);
+        AddToggleRow("World-Space Contact Icons", () => ModConfiguration.Instance.WorldSpaceContactIcons.Value,
+            value => ModConfiguration.Instance.WorldSpaceContactIcons.Value = value);
+        AddOptionRow("Contact Depth Curve", new[] { "Square Root", "Linear" },
+            () => ModConfiguration.Instance.LinearContactDepth.Value ? 1 : 0,
+            value => ModConfiguration.Instance.LinearContactDepth.Value = value == 1);
         // 0.35: 0 = Physical 3D HUD, 1 = legacy HUD panel, 2 = off. NOVR forces the legacy HUD in VR
         // (HUDModeManagerPatch), where 0 shows nothing, so only offer the two values that work here.
         AddIntRow("HUD Weapons", () => Math.Max(1, PlayerSettings.hudWeapons), value => SetHudInt("HUDWeapons", value, static assigned => PlayerSettings.hudWeapons = assigned), 1, 2, 1, value => value == 1 ? "PANEL" : "OFF");

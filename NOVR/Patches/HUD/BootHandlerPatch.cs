@@ -18,23 +18,25 @@ namespace NOVR.Patches.HUD;
 // bring legacy VR HUD modules online sequentially on TryStartHUD() with a HUD-themed progress bar.
 internal static class BootHandlerPatch
 {
-    private const float ModuleStaggerSeconds = 0.16f;
-    private const float ModuleFadeDurationSeconds = 0.22f;
+    private const float ModuleStaggerSeconds = 0.33f;
+    private const float ModuleFadeDurationSeconds = 0.48f;
     private const float ProgressFadeInSeconds = 0.20f;
     private const float ProgressHoldSeconds = 0.25f;
     private const float ProgressFadeOutSeconds = 0.15f;
 
-    // Ordered avionics boot stages matching the legacy VR HUD hierarchy under HUDCanvas.
-    private static readonly (string Prefix, string Label)[] ModuleBootOrder =
+    // The central flight references establish the HUD, then the instrument
+    // groups come online around it. Keep these roots disjoint so their fades
+    // do not multiply or hold a child back from its own stage.
+    private static readonly (string Label, string[] Paths)[] BootStages =
     {
-        ("HUDCenter", "HUD CENTER"),
-        ("NOVR_PitchCompassSlices", "PITCH LADDER"),
-        ("HMDCenter", "HMD"),
-        ("TopRightPanel", "TELEMETRY"),
-        ("LowerLeftPanel", "RADAR / MAP"),
-        ("LowerRightPanel", "SYSTEMS"),
-        ("IconLayer", "IFF / ICONS"),
-        ("targetDesignator", "TARGETING"),
+        ("FLIGHT REFERENCE", new[] { "HUDCenter/waterline", "NOVR_PitchCompassSlices" }),
+        ("HEADING", new[] { "HUDCenter/compass" }),
+        ("RIGHT INSTRUMENTS", new[] { "HUDCenter/TopRightPanel", "HMDCenter/Altitude" }),
+        ("SYSTEMS", new[] { "HMDCenter/LowerRightPanel" }),
+        ("NAVIGATION", new[] { "HMDCenter/LowerLeftPanel" }),
+        ("FLIGHT DATA", new[] { "HMDCenter/Speed", "HMDCenter/Bearing", "HMDCenter/ArtificialHorizon" }),
+        ("DESIGNATION", new[] { "targetDesignator" }),
+        ("AVIONICS", new[] { "IconLayer" }),
     };
 
     private static readonly FieldInfo? FlightHudCanvasField = AccessTools.Field(typeof(FlightHud), "canvas");
@@ -46,7 +48,13 @@ internal static class BootHandlerPatch
     private static bool _isHudHiddenByBoot;
     private static Coroutine? _bootCoroutine;
     private static Coroutine? _watchdogCoroutine;
-    private static readonly List<(CanvasGroup Group, float SavedAlpha, string Label)> _moduleGroups = new();
+    private static MonoBehaviour? _animationOwner;
+    private static CanvasGroup? _detachedMapGroup;
+    private static float _savedMapAlpha;
+    private static float _sequenceElapsed;
+    private static bool _deploying;
+    private static readonly List<(CanvasGroup Group, float SavedAlpha, int Stage)> _moduleGroups = new();
+    private static readonly Dictionary<Transform, int> _stagesByRoot = new();
 
     private readonly struct BootProgressWidgets
     {
@@ -85,25 +93,13 @@ internal static class BootHandlerPatch
             var group = GetOrAddHudCanvasGroup();
             if (group == null) return;
 
-            StopCoroutines();
-            DestroyBootProgressUi();
-            RestoreModuleGroups();
-
-            if (_hudCanvasGroup != null && _hudCanvasGroup != group && _isHudHiddenByBoot)
-            {
-                _hudCanvasGroup.alpha = _savedRootAlpha;
-                _isHudHiddenByBoot = false;
-            }
-
-            if (!_isHudHiddenByBoot)
-            {
-                _savedRootAlpha = group.alpha > 0f ? group.alpha : 1f;
-            }
-
+            RestoreAllImmediately();
+            _savedRootAlpha = group.alpha;
             _hudCanvasGroup = group;
             _activeBootHandler = __instance;
             _isHudHiddenByBoot = true;
             group.alpha = 0f;
+            HideDetachedMinimap(group.transform);
 
             // Safety net: if BootHandler.IsBooting ever finishes without TryStartHUD firing,
             // bring the HUD online automatically so it can never remain stuck hidden.
@@ -184,44 +180,49 @@ internal static class BootHandlerPatch
                 yield break;
             }
 
+            if (_hudCanvasGroup != null) HideDetachedMinimap(_hudCanvasGroup.transform);
             yield return null;
         }
 
         _watchdogCoroutine = null;
     }
 
-    private static IEnumerator AnimateModulesOnline(BootHandler owner, CanvasGroup rootGroup, float targetRootAlpha)
+    private static IEnumerator AnimateModulesOnline(MonoBehaviour owner, CanvasGroup rootGroup, float targetRootAlpha)
     {
+        _animationOwner = owner;
+        HideDetachedMinimap(rootGroup.transform);
         CollectModuleGroups(rootGroup.transform);
+        _sequenceElapsed = 0f;
+        _deploying = true;
 
         // Hide each module individually before unhiding the root CanvasGroup (zero flicker).
         for (var i = 0; i < _moduleGroups.Count; i++)
         {
             var group = _moduleGroups[i].Group;
-            if (group != null) group.alpha = 0f;
+            if (CanFade(group)) group.alpha = 0f;
         }
 
         rootGroup.alpha = targetRootAlpha;
 
         if (_moduleGroups.Count == 0)
         {
-            ResetState();
             _bootCoroutine = null;
+            RestoreAllImmediately();
             yield break;
         }
 
         DestroyBootProgressUi();
         var progressUi = CreateBootProgressUi(rootGroup.transform);
-        progressUi.StatusLabel.text = $"BOOT: {_moduleGroups[0].Label}  0%";
+        progressUi.StatusLabel.text = "AVIONICS CHECK";
 
         // Phase 1: Fade the boot progress overlay in.
         var fadeInElapsed = 0f;
         while (fadeInElapsed < ProgressFadeInSeconds)
         {
-            if (_activeBootHandler != owner || rootGroup == null)
+            if (_animationOwner != owner || owner == null || rootGroup == null)
             {
-                DestroyBootProgressUi();
                 _bootCoroutine = null;
+                RestoreAllImmediately();
                 yield break;
             }
 
@@ -232,26 +233,28 @@ internal static class BootHandlerPatch
         progressUi.CanvasGroup.alpha = 1f;
 
         // Phase 2: Power modules online sequentially while stepping the progress bar 0% -> 100%.
-        var totalDuration = (_moduleGroups.Count - 1) * ModuleStaggerSeconds + ModuleFadeDurationSeconds;
+        var totalDuration = (BootStages.Length - 1) * ModuleStaggerSeconds + ModuleFadeDurationSeconds;
         var elapsed = 0f;
+        var lastPercent = -1;
 
         while (elapsed < totalDuration)
         {
-            if (_activeBootHandler != owner || rootGroup == null)
+            if (_animationOwner != owner || owner == null || rootGroup == null)
             {
-                DestroyBootProgressUi();
                 _bootCoroutine = null;
+                RestoreAllImmediately();
                 yield break;
             }
 
             elapsed += Time.deltaTime;
+            _sequenceElapsed = elapsed;
 
             for (var i = 0; i < _moduleGroups.Count; i++)
             {
-                var (group, savedAlpha, _) = _moduleGroups[i];
-                if (group == null) continue;
+                var (group, savedAlpha, stage) = _moduleGroups[i];
+                if (!CanFade(group)) continue;
 
-                var localElapsed = elapsed - i * ModuleStaggerSeconds;
+                var localElapsed = elapsed - stage * ModuleStaggerSeconds;
                 if (localElapsed <= 0f)
                 {
                     group.alpha = 0f;
@@ -262,30 +265,32 @@ internal static class BootHandlerPatch
                 }
                 else
                 {
-                    // Crisp electronic power-on pulse (0 -> 0.45 -> 0.25 -> 1.0) mirroring BootHandler MFD pulses.
+                    // A short power-on pulse leads into the outward settle.
                     var p = localElapsed / ModuleFadeDurationSeconds;
-                    var curve = p < 0.25f
-                        ? Mathf.Lerp(0f, 0.45f, p / 0.25f)
-                        : p < 0.45f
-                            ? Mathf.Lerp(0.45f, 0.25f, (p - 0.25f) / 0.20f)
-                            : Mathf.Lerp(0.25f, 1f, (p - 0.45f) / 0.55f);
+                    var curve = p < .22f
+                        ? Mathf.Lerp(0f, .62f, p / .22f)
+                        : Mathf.Lerp(.62f, 1f, Mathf.SmoothStep(0f, 1f, (p - .22f) / .78f));
                     group.alpha = savedAlpha * curve;
                 }
             }
 
             var progress = Mathf.Clamp01(elapsed / totalDuration);
-            var activeIndex = Mathf.Clamp((int)(elapsed / ModuleStaggerSeconds), 0, _moduleGroups.Count - 1);
+            var activeIndex = Mathf.Clamp((int)(elapsed / ModuleStaggerSeconds), 0, BootStages.Length - 1);
             progressUi.FillRect.anchorMax = new Vector2(progress, 1f);
-            progressUi.StatusLabel.text = $"BOOT: {_moduleGroups[activeIndex].Label}  {Mathf.RoundToInt(progress * 100f)}%";
+            var percent = Mathf.RoundToInt(progress * 100f);
+            if (percent != lastPercent)
+                progressUi.StatusLabel.text = $"{BootStages[activeIndex].Label}  {percent}%";
+            lastPercent = percent;
 
             yield return null;
         }
+        _deploying = false;
 
         // Ensure all modules are fully restored before the 100% hold.
         for (var i = 0; i < _moduleGroups.Count; i++)
         {
             var (group, savedAlpha, _) = _moduleGroups[i];
-            if (group != null) group.alpha = savedAlpha;
+            if (CanFade(group)) group.alpha = savedAlpha;
         }
 
         progressUi.FillRect.anchorMax = Vector2.one;
@@ -295,10 +300,10 @@ internal static class BootHandlerPatch
         var holdElapsed = 0f;
         while (holdElapsed < ProgressHoldSeconds)
         {
-            if (_activeBootHandler != owner || rootGroup == null)
+            if (_animationOwner != owner || owner == null || rootGroup == null)
             {
-                DestroyBootProgressUi();
                 _bootCoroutine = null;
+                RestoreAllImmediately();
                 yield break;
             }
 
@@ -310,10 +315,10 @@ internal static class BootHandlerPatch
         var fadeOutElapsed = 0f;
         while (fadeOutElapsed < ProgressFadeOutSeconds)
         {
-            if (_activeBootHandler != owner || rootGroup == null)
+            if (_animationOwner != owner || owner == null || rootGroup == null)
             {
-                DestroyBootProgressUi();
                 _bootCoroutine = null;
+                RestoreAllImmediately();
                 yield break;
             }
 
@@ -324,12 +329,43 @@ internal static class BootHandlerPatch
 
         DestroyBootProgressUi();
 
-        if (_activeBootHandler == owner)
+        _bootCoroutine = null;
+        if (_animationOwner == owner) RestoreAllImmediately();
+    }
+
+    // Apply only to instruments whose layout already runs every frame.
+    // No temporary transforms or depth changes need to be cleaned up.
+    internal static float InstrumentDeployment(Transform instrument)
+    {
+        if (!_deploying) return 1f;
+        for (var node = instrument; node != null; node = node.parent)
+        {
+            if (!_stagesByRoot.TryGetValue(node, out var stage)) continue;
+            var progress = Mathf.Clamp01((_sequenceElapsed - stage * ModuleStaggerSeconds) / ModuleFadeDurationSeconds);
+            var easeOut = 1f - (1f - progress) * (1f - progress) * (1f - progress);
+            return Mathf.Lerp(.28f, 1f, easeOut);
+        }
+        return 1f;
+    }
+
+    internal static IEnumerator ReplayForDiagnostics(MonoBehaviour owner)
+    {
+        if (APIBus.SyntheticHudCamera == null || GetOrAddHudCanvasGroup() is not { } group) yield break;
+        RestoreAllImmediately();
+        _hudCanvasGroup = group;
+        _savedRootAlpha = group.alpha;
+        _isHudHiddenByBoot = true;
+        group.alpha = 0f;
+        HideDetachedMinimap(group.transform);
+        try
+        {
+            yield return new WaitForSeconds(.35f);
+            yield return AnimateModulesOnline(owner, group, _savedRootAlpha);
+        }
+        finally
         {
             RestoreAllImmediately();
         }
-
-        _bootCoroutine = null;
     }
 
     private static BootProgressWidgets CreateBootProgressUi(Transform hudRoot)
@@ -351,7 +387,7 @@ internal static class BootHandlerPatch
         rootRect.localPosition = Vector3.zero;
         rootRect.localRotation = Quaternion.identity;
         rootRect.localScale = Vector3.one;
-        rootRect.sizeDelta = new Vector2(260f, 52f);
+        rootRect.sizeDelta = new Vector2(380f, 68f);
 
         var canvasGroup = rootGo.GetComponent<CanvasGroup>();
         canvasGroup.alpha = 0f;
@@ -365,8 +401,8 @@ internal static class BootHandlerPatch
         labelRect.anchorMin = new Vector2(0.5f, 0.5f);
         labelRect.anchorMax = new Vector2(0.5f, 0.5f);
         labelRect.pivot = new Vector2(0.5f, 0.5f);
-        labelRect.anchoredPosition = new Vector2(0f, 14f);
-        labelRect.sizeDelta = new Vector2(260f, 22f);
+        labelRect.anchoredPosition = new Vector2(0f, -125f);
+        labelRect.sizeDelta = new Vector2(380f, 36f);
 
         var label = labelGo.GetComponent<TextMeshProUGUI>();
         var existingTmp = hudRoot.GetComponentInChildren<TMP_Text>(true);
@@ -376,21 +412,21 @@ internal static class BootHandlerPatch
             if (existingTmp.fontSharedMaterial != null)
                 label.fontSharedMaterial = existingTmp.fontSharedMaterial;
         }
-        label.fontSize = 14f;
+        label.fontSize = 26f;
         label.alignment = TextAlignmentOptions.Center;
         label.overflowMode = TextOverflowModes.Overflow;
         label.color = hudColor;
         label.raycastTarget = false;
 
-        // Rectangular HUD bar container (240 x 14 px) with crisp 1.5 px border strips.
+        // Thin outline around the avionics progress bar.
         var barGo = new GameObject("ProgressBar", typeof(RectTransform));
         barGo.transform.SetParent(rootGo.transform, false);
         var barRect = barGo.GetComponent<RectTransform>();
         barRect.anchorMin = new Vector2(0.5f, 0.5f);
         barRect.anchorMax = new Vector2(0.5f, 0.5f);
         barRect.pivot = new Vector2(0.5f, 0.5f);
-        barRect.anchoredPosition = new Vector2(0f, -10f);
-        barRect.sizeDelta = new Vector2(240f, 14f);
+        barRect.anchoredPosition = new Vector2(0f, -154f);
+        barRect.sizeDelta = new Vector2(340f, 14f);
 
         CreateBorderEdge(barGo.transform, "BorderTop", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -1.5f), Vector2.zero, borderColor);
         CreateBorderEdge(barGo.transform, "BorderBottom", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1.5f), borderColor);
@@ -469,45 +505,71 @@ internal static class BootHandlerPatch
     private static void CollectModuleGroups(Transform hudRoot)
     {
         RestoreModuleGroups();
+        var specified = new Dictionary<Transform, int>();
+        for (var i = 0; i < BootStages.Length; i++)
+            foreach (var path in BootStages[i].Paths)
+                Assign(hudRoot.Find(path), i);
 
-        for (var i = 0; i < ModuleBootOrder.Length; i++)
+        var extras = SceneSingleton<HUDAppManager>.i?.transform;
+        if (extras != null && extras.IsChildOf(hudRoot))
         {
-            var (prefix, label) = ModuleBootOrder[i];
-            var found = FindDescendantStartingWith(hudRoot, prefix);
-            if (found == null) continue;
+            Assign(extras.Find("Altitude"), 2);
+            Assign(extras.Find("Climbrate"), 2);
+            Assign(extras.Find("throttleGauge"), 3);
+            Assign(extras.Find("throttleGauge_AB"), 3);
+            Assign(extras.Find("GearIndicator"), 3);
+            Assign(extras.Find("BearingObject"), 1);
+            Assign(extras.Find("speedGauge"), 5);
+            Assign(extras.Find("fuelGauge"), 5);
+            Assign(extras.Find("AoAGauge"), 5);
+            Assign(extras.Find("machIndicator"), 5);
+            Assign(extras.Find("Gindicator"), 5);
+        }
 
-            var group = found.TryGetComponent<CanvasGroup>(out var existing)
-                ? existing
-                : found.gameObject.AddComponent<CanvasGroup>();
+        var split = new HashSet<Transform>();
+        foreach (var selected in specified.Keys)
+            for (var parent = selected.parent; parent != null && parent != hudRoot; parent = parent.parent)
+                split.Add(parent);
+        foreach (Transform child in hudRoot) Collect(child);
 
-            var alreadyAdded = false;
-            for (var j = 0; j < _moduleGroups.Count; j++)
-            {
-                if (_moduleGroups[j].Group == group)
-                {
-                    alreadyAdded = true;
-                    break;
-                }
-            }
+        if (_detachedMapGroup != null)
+            AddGroup(_detachedMapGroup.transform, 4);
 
-            if (alreadyAdded) continue;
-            _moduleGroups.Add((group, group.alpha > 0f ? group.alpha : 1f, label));
+        void Assign(Transform? node, int stage)
+        {
+            if (node != null) specified[node] = stage;
+        }
+
+        void Collect(Transform node)
+        {
+            if (specified.TryGetValue(node, out var stage))
+                AddGroup(node, stage);
+            else if (split.Contains(node))
+                foreach (Transform child in node) Collect(child);
+            else
+                AddGroup(node, BootStages.Length - 1);
+        }
+
+        void AddGroup(Transform node, int stage)
+        {
+            if (_stagesByRoot.ContainsKey(node)) return;
+            var group = GetOrAddGroup(node.gameObject);
+            var saved = group == _detachedMapGroup ? _savedMapAlpha : group.alpha;
+            _moduleGroups.Add((group, saved, stage));
+            _stagesByRoot.Add(node, stage);
         }
     }
 
-    private static Transform? FindDescendantStartingWith(Transform root, string prefix)
+    private static void HideDetachedMinimap(Transform hudRoot)
     {
-        for (var i = 0; i < root.childCount; i++)
+        var map = SceneSingleton<global::DynamicMap>.i;
+        if (map == null || global::DynamicMap.mapMaximized || map.transform.IsChildOf(hudRoot)) return;
+        if (_detachedMapGroup == null)
         {
-            var child = root.GetChild(i);
-            if (child.name.StartsWith(prefix, System.StringComparison.OrdinalIgnoreCase))
-                return child;
-
-            var nested = FindDescendantStartingWith(child, prefix);
-            if (nested != null) return nested;
+            _detachedMapGroup = GetOrAddGroup(map.gameObject);
+            _savedMapAlpha = _detachedMapGroup.alpha;
         }
-
-        return null;
+        _detachedMapGroup.alpha = 0f;
     }
 
     private static CanvasGroup? GetOrAddHudCanvasGroup()
@@ -520,10 +582,11 @@ internal static class BootHandlerPatch
         var hudObject = canvas != null ? canvas.gameObject : flightHud.gameObject;
         if (hudObject == null) return null;
 
-        return hudObject.TryGetComponent<CanvasGroup>(out var group)
-            ? group
-            : hudObject.AddComponent<CanvasGroup>();
+        return GetOrAddGroup(hudObject);
     }
+
+    private static CanvasGroup GetOrAddGroup(GameObject node) =>
+        node.TryGetComponent<CanvasGroup>(out var group) ? group : node.AddComponent<CanvasGroup>();
 
     private static void RestoreAllImmediately()
     {
@@ -536,18 +599,23 @@ internal static class BootHandlerPatch
             _hudCanvasGroup.alpha = _savedRootAlpha;
         }
 
+        if (CanFade(_detachedMapGroup)) _detachedMapGroup!.alpha = _savedMapAlpha;
         ResetState();
     }
+
+    private static bool CanFade(CanvasGroup? group) =>
+        group != null && (group != _detachedMapGroup || !global::DynamicMap.mapMaximized);
 
     private static void RestoreModuleGroups()
     {
         for (var i = 0; i < _moduleGroups.Count; i++)
         {
             var (group, savedAlpha, _) = _moduleGroups[i];
-            if (group != null) group.alpha = savedAlpha;
+            if (CanFade(group)) group.alpha = savedAlpha;
         }
 
         _moduleGroups.Clear();
+        _stagesByRoot.Clear();
     }
 
     private static void StopWatchdog()
@@ -570,8 +638,11 @@ internal static class BootHandlerPatch
     private static void ResetState()
     {
         _activeBootHandler = null;
+        _animationOwner = null;
         _hudCanvasGroup = null;
+        _detachedMapGroup = null;
         _isHudHiddenByBoot = false;
+        _deploying = false;
         _savedRootAlpha = 1f;
     }
 }

@@ -610,11 +610,12 @@ namespace NOVR.VrUi
                 triggerPressed = true;
                 return true;
             }
-            if (leftTrigger)
+            // Keep the same ray on release so a left-hand press can finish its UI click.
+            if (leftTrigger || GetTriggerWasReleasedThisFrame(XRNode.LeftHand))
             {
                 position = leftPos;
                 rotation = leftRot;
-                triggerPressed = true;
+                triggerPressed = leftTrigger;
                 return true;
             }
 

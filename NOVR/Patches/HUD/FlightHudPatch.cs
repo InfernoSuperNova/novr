@@ -1,5 +1,6 @@
 using HarmonyLib;
 using NOVR.PatchHelper;
+using NOVR.VrUi.SpecialBehavior;
 using UnityEngine;
 
 namespace NOVR.Patches.HUD;
@@ -15,6 +16,9 @@ internal static class FlightHudPatch
     [PatchPostfix(typeof(FlightHud), "Update")]
     private static void Update(FlightHud __instance)
     {
+        if (APIBus.UsesVrHudProjection && __instance.TryGetComponent<NOVRFlightHudBehavior>(out var vrHud))
+            vrHud.PlaceAircraftHud(APIBus.CockpitHudCamera.transform.position);
+
         var velocityVector = __instance.velocityVector;
         if (velocityVector == null)
             return;
@@ -49,7 +53,7 @@ internal static class FlightHudPatch
         }
 
         velocityVector.enabled = true;
-        velocityVector.transform.position = cockpitHudCamera.transform.TransformPoint(mainCameraLocalPosition).normalized * HudDistance;
+        velocityVector.transform.position = cockpitHudCamera.transform.position + cockpitHudCamera.transform.TransformDirection(mainCameraLocalPosition).normalized * HudDistance;
         velocityVector.transform.forward = cockpitHudCamera.transform.forward;
     }
 }

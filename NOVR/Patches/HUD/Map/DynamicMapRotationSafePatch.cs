@@ -1,3 +1,5 @@
+using NOVR.VrUi.HarmonyPatches;
+using NOVR.VrUi.SpecialBehavior;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
@@ -9,11 +11,15 @@ internal static class DynamicMapRotationSafePatch
     private const float MinimumMapImageAlpha = 1.0f;
     private static readonly AccessTools.FieldRef<global::DynamicMap, Image> MapBackgroundRef =
         AccessTools.FieldRefAccess<global::DynamicMap, Image>("mapBackground");
+    private static readonly AccessTools.FieldRef<global::DynamicMap, RectTransform> HudMapAnchorRef =
+        AccessTools.FieldRefAccess<global::DynamicMap, RectTransform>("hudMapAnchor");
+    private static readonly AccessTools.FieldRef<global::DynamicMap, float> MinimizedScaleRef =
+        AccessTools.FieldRefAccess<global::DynamicMap, float>("mapScaleMinimized");
     private static readonly AccessTools.FieldRef<global::DynamicMap, Vector3> MapTargetRef =
         AccessTools.FieldRefAccess<global::DynamicMap, Vector3>("mapTarget");
     private static readonly AccessTools.FieldRef<global::DynamicMap, bool> IsJumpingRef =
         AccessTools.FieldRefAccess<global::DynamicMap, bool>("isJumping");
-    private static CanvasGroup? _minimapCanvasGroup;
+    private static Vector3 _lastHorizontalView = Vector3.forward;
     private static GameObject? _cachedMapImageGo;
     private static Image? _cachedMapImage;
 
@@ -35,28 +41,62 @@ internal static class DynamicMapRotationSafePatch
         [HarmonyPostfix]
         private static void Postfix(global::DynamicMap __instance)
         {
-            _minimapCanvasGroup = __instance.gameObject.GetComponent<CanvasGroup>();
-            if (_minimapCanvasGroup == null)
-            {
-                _minimapCanvasGroup = __instance.gameObject.AddComponent<CanvasGroup>();
-                _minimapCanvasGroup.interactable = true;
-                _minimapCanvasGroup.blocksRaycasts = true;
-                _minimapCanvasGroup.ignoreParentGroups = false;
-                _minimapCanvasGroup.alpha = 1.0f;
-            }
+            _lastHorizontalView = Vector3.forward;
         }
     }
+
+    // DynamicMap reparents the same canvas with worldPositionStays=true.
+    // It resets translation and scale, but retains the old parent's tilt.
+    internal static void AlignMap(global::DynamicMap map)
+    {
+        var full = global::DynamicMap.mapMaximized;
+        var root = map.transform;
+        root.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+        root.localScale = Vector3.one;
+        if (full && map.mapImage != null)
+            map.mapImage.transform.localRotation = Quaternion.identity;
+        if (!map.TryGetComponent<CanvasGroup>(out var group))
+            group = map.gameObject.AddComponent<CanvasGroup>();
+        group.alpha = full ? 1f : Mathf.Clamp01(ModConfiguration.Instance.HudMinimapOpacity.Value);
+        // A map can be attached after the parent canvas was converted for VR.
+        LayerHelper.SetLayerRecursive(root, LayerHelper.GetVrUiLayer());
+        MaskHelper.ReplaceStencilMasksWithRectMasks(root);
+        Debug.Log($"[NOVR] Map full={full} parent={root.parent?.name} active={map.gameObject.activeInHierarchy} alpha={group.alpha}");
+    }
+
+    internal static bool AttachInitialMinimap(global::DynamicMap map)
+    {
+        if (!APIBus.UsesVrHudProjection || global::DynamicMap.mapMaximized ||
+            CameraStateManager.cameraMode != CameraMode.cockpit) return false;
+        var anchor = GetMinimapAnchor(map);
+        if (anchor == null || map.transform.parent == anchor ||
+            anchor.GetComponentInParent<NOVRHMDBehavior>() == null) return false;
+        if (map.TryGetComponent<NOVRDynamicMapBehavior>(out var behavior) && behavior.FollowsAnchor(anchor)) return false;
+
+        // Stock Minimize skips its reparenting branch when the map was
+        // initialized as minimized, even if it is still in the full canvas.
+        var fullCanvas = map.maximizedMapCanvas;
+        var wasInFullCanvas = fullCanvas != null && map.transform.IsChildOf(fullCanvas.transform);
+        var rect = (RectTransform)map.transform;
+        rect.SetParent(anchor, false);
+        rect.sizeDelta = Vector2.one * MinimizedScaleRef(map);
+        var background = MapBackgroundRef(map);
+        background.rectTransform.sizeDelta = rect.sizeDelta + Vector2.one * 20;
+        background.enabled = false;
+        if (wasInFullCanvas) fullCanvas!.gameObject.SetActive(false);
+        AlignMap(map);
+        return true;
+    }
+
+    internal static RectTransform? GetMinimapAnchor(global::DynamicMap map) => HudMapAnchorRef(map);
 
     [HarmonyPatch(typeof(global::DynamicMap), "Minimize")]
     private static class MinimizePatch
     {
         [HarmonyPostfix]
-        private static void Postfix()
+        private static void Postfix(global::DynamicMap __instance)
         {
-            if (_minimapCanvasGroup == null) return;
-            var config = ModConfiguration.Instance;
-            if (config == null) return;
-            _minimapCanvasGroup.alpha = Mathf.Clamp01(config.HudMinimapOpacity.Value);
+            if (!global::DynamicMap.mapMaximized && !AttachInitialMinimap(__instance)) AlignMap(__instance);
         }
     }
 
@@ -64,10 +104,9 @@ internal static class DynamicMapRotationSafePatch
     private static class MaximizePatch
     {
         [HarmonyPostfix]
-        private static void Postfix()
+        private static void Postfix(global::DynamicMap __instance)
         {
-            if (_minimapCanvasGroup == null) return;
-            _minimapCanvasGroup.alpha = 1.0f;
+            if (global::DynamicMap.mapMaximized) AlignMap(__instance);
         }
     }
 
@@ -82,23 +121,18 @@ internal static class DynamicMapRotationSafePatch
                 return false;
 
             var cameraPosition = SceneSingleton<CameraStateManager>.i.transform.position.ToGlobalPosition().AsVector3() * __instance.mapDisplayFactor;
-            var aircraftForward = combatHud.aircraft.transform.forward with { y = 0.0f };
-            var viewForward = APIBus.MainCamera != null
+            var view = APIBus.MainCamera != null
                 ? APIBus.MainCamera.transform.forward
                 : SceneSingleton<CameraStateManager>.i.transform.forward;
-            viewForward.y = 0.0f;
-            if (viewForward.sqrMagnitude <= Mathf.Epsilon)
-                viewForward = aircraftForward;
-            var mapFocusPosition = cameraPosition + aircraftForward.normalized * __instance.mapDisplayFactor * 4000.0f;
-
-            var viewYaw = Quaternion.LookRotation(viewForward.normalized, Vector3.up).eulerAngles.y;
-            __instance.mapImage.transform.localEulerAngles = new Vector3(0.0f, 0.0f, combatHud.aircraft.transform.eulerAngles.y);
-            __instance.mapImage.transform.localPosition = MapOffsetToLocalPosition(__instance, mapFocusPosition);
-            __instance.viewIndicator.transform.localPosition = new Vector3(cameraPosition.x, cameraPosition.z, 0.0f);
-            __instance.viewIndicator.transform.eulerAngles = new Vector3(
-                0.0f,
-                0.0f,
-                __instance.mapImage.transform.eulerAngles.z - viewYaw);
+            view.y = 0;
+            // Yaw is undefined directly overhead. Hold the last reliable compass heading.
+            if (view.sqrMagnitude > .0025f) _lastHorizontalView = view.normalized;
+            var viewYaw = Mathf.Atan2(_lastHorizontalView.x, _lastHorizontalView.z) * Mathf.Rad2Deg;
+            var focus = cameraPosition + _lastHorizontalView * (__instance.mapDisplayFactor * 4000f);
+            __instance.mapImage.transform.localRotation = Quaternion.AngleAxis(viewYaw, Vector3.forward);
+            __instance.mapImage.transform.localPosition = MapOffsetToLocalPosition(__instance, focus);
+            __instance.viewIndicator.transform.localPosition = new Vector3(cameraPosition.x, cameraPosition.z, 0);
+            __instance.viewIndicator.transform.localRotation = Quaternion.AngleAxis(-viewYaw, Vector3.forward);
             return false;
         }
     }
@@ -149,9 +183,7 @@ internal static class DynamicMapRotationSafePatch
     internal static Vector3 MapOffsetToLocalPosition(global::DynamicMap map, Vector3 mapPosition)
     {
         var scale = map.mapImage.transform.localScale.x * GetMapBackgroundTransform(map).localScale.x;
-        return Quaternion.Euler(0.0f, 0.0f, map.mapImage.transform.localEulerAngles.z) *
-               new Vector3(-mapPosition.x, -mapPosition.z, 0.0f) *
-               scale;
+        return HudLayoutMath.MapOffset(mapPosition, map.mapImage.transform.localEulerAngles.z, scale);
     }
 
     internal static float LocalSignedAngle(Vector3 fromLocalPosition, Vector3 toLocalPosition)

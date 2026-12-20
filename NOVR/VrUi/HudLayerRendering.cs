@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using NOVR.VrCamera;
 using UnityEngine;
@@ -158,6 +159,15 @@ internal static class HudLayerRendering
         }
     }
 
+    internal static void EnqueueDiagnosticPass(ScriptableRenderContext context, Camera anchor,
+        Camera? hudCamera, Action<string>? trace = null, Camera? clippedCamera = null)
+    {
+        var renderer = anchor.GetUniversalAdditionalCameraData().scriptableRenderer;
+        var pass = clippedCamera == null ? HudPass : hudCamera == null ? ClippedPass : BothPass;
+        pass.Setup(context, clippedCamera, hudCamera, trace);
+        renderer.EnqueuePass(pass);
+    }
+
     private static Camera? LastEnabled(List<Camera>? stack)
     {
         if (stack == null) return null;
@@ -218,6 +228,7 @@ internal static class HudLayerRendering
             public float AnchorNear;
             public float AnchorFar;
             public bool IsTargetFlipped;
+            public Action<string>? Trace;
         }
 
         private readonly string _passName;
@@ -225,6 +236,7 @@ internal static class HudLayerRendering
         private ScriptableRenderContext _renderContext;
         private Camera? _clippedCamera;
         private Camera? _hudCamera;
+        private Action<string>? _trace;
 
         public HudLayersPass(string name)
         {
@@ -234,11 +246,12 @@ internal static class HudLayerRendering
             renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing;
         }
 
-        public void Setup(ScriptableRenderContext context, Camera? clippedCamera, Camera? hudCamera)
+        public void Setup(ScriptableRenderContext context, Camera? clippedCamera, Camera? hudCamera, Action<string>? trace = null)
         {
             _renderContext = context;
             _clippedCamera = clippedCamera;
             _hudCamera = hudCamera;
+            _trace = trace;
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -249,6 +262,8 @@ internal static class HudLayerRendering
             var cameraData = frameData.Get<UniversalCameraData>();
             var renderingData = frameData.Get<UniversalRenderingData>();
 
+            _trace?.Invoke($"Record {cameraData.camera.name}: color={resourceData.activeColorTexture.IsValid()}, " +
+                           $"depth={resourceData.activeDepthTexture.IsValid()}, backbuffer={resourceData.isActiveTargetBackBuffer}.");
             if (!resourceData.activeColorTexture.IsValid() || !resourceData.activeDepthTexture.IsValid())
             {
                 return;
@@ -266,11 +281,13 @@ internal static class HudLayerRendering
 
             TryPrepareLayer(renderGraph, renderingData, cameraData.xr, _clippedCamera, sharedCull, out var clipped);
             TryPrepareLayer(renderGraph, renderingData, cameraData.xr, _hudCamera, sharedCull, out var hud);
+            _trace?.Invoke($"Renderer lists: clipped={clipped.Valid}, HUD={hud.Valid}.");
             if (!clipped.Valid && !hud.Valid) return;
 
             using var builder = renderGraph.AddRasterRenderPass<PassData>(_passName, out var passData, _sampler);
             passData.Clipped = clipped;
             passData.Hud = hud;
+            passData.Trace = _trace;
 
             // In URP Render Graph, never call cameraData.IsCameraProjectionMatrixFlipped() or
             // cameraData.GetGPUProjectionMatrix() (both read renderer.cameraColorTargetHandle,
@@ -302,6 +319,7 @@ internal static class HudLayerRendering
 
             builder.SetRenderFunc(static (PassData data, RasterGraphContext context) =>
             {
+                data.Trace?.Invoke("Raster callback executed.");
                 var cmd = context.cmd;
 
                 if (data.Clipped.Valid)

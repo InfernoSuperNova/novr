@@ -1,279 +1,285 @@
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace NOVR.VrUi.SpecialBehavior;
 
-public class PitchCompassBehavior : MonoBehaviour
+[DefaultExecutionOrder(500)]
+public sealed class PitchCompassBehavior : MonoBehaviour
 {
-    private const int FullPitchStepCount = 36;
-    private const int SliceCount = FullPitchStepCount + 1;
-    private const float PitchRangeDegrees = 180f;
-    private const float PitchStepDegrees = PitchRangeDegrees / FullPitchStepCount;
-    private const string SliceRootName = "NOVR_PitchCompassSlices";
+    private static readonly FieldInfo PitchField = AccessTools.Field(typeof(FlightHud), "pitchCompass");
+    private static readonly FieldInfo CockpitField = AccessTools.Field(typeof(FlightHud), "cockpitTransform");
+    private FlightHud _flight = null!;
+    private RawImage? _source;
+    private RectTransform? _root;
+    private Material? _lineMaterial;
+    private Material? _textMaterial;
+    private PitchLadderGraphic? _lines;
+    private NOVRFlightHudBehavior _hud = null!;
+    private bool _originalEnabled;
 
-    private static readonly FieldInfo PitchCompassField = AccessTools.Field(typeof(FlightHud), "pitchCompass");
-    private static readonly FieldInfo CockpitTransformField = AccessTools.Field(typeof(FlightHud), "cockpitTransform");
-
-    private RawImage _sourcePitchCompass;
-    private RectTransform _sliceRoot;
-    private Material _depthTestedMaterial;
-    private float _fullTextureDisplayHeight;
-    private bool _hasBuiltSlices;
-    
-    
-    private FlightHud _flightHud;
-    private Transform _cockpitTransform;
-
-    private void Start()
+    private void Awake()
     {
-        BuildSlices();
+        _flight = GetComponent<FlightHud>();
+        _hud = GetComponent<NOVRFlightHudBehavior>();
     }
 
-    private void OnEnable()
+    private void LateUpdate()
     {
-        BuildSlices();
+        if (_flight == null) return;
+        var cockpit = CockpitField.GetValue(_flight) as Transform;
+        if (cockpit == null || _flight.CurrentAircraft == null)
+        {
+            SetVisible(false);
+            return;
+        }
+        if (_root == null && !CreateDisplay()) return;
+        var parentScale = transform.lossyScale;
+        var visible = _source != null && _source.gameObject.activeInHierarchy &&
+                      Mathf.Abs(parentScale.x) > .0001f && Mathf.Abs(parentScale.y) > .0001f &&
+                      Mathf.Abs(parentScale.z) > .0001f;
+        SetVisible(visible);
+        if (!visible) return;
+
+        var eye = APIBus.CockpitHudCamera.transform;
+        _root!.SetPositionAndRotation(eye.position, Quaternion.identity);
+        // The ladder geometry is already in metres. Cancel the legacy
+        // canvas scale so its two radii remain correct for binocular views.
+        _root.localScale = new Vector3(1 / parentScale.x, 1 / parentScale.y, 1 / parentScale.z);
+        var up = Quaternion.Inverse(cockpit.rotation) * Vector3.up;
+        var tint = _source!.color;
+        // The old tape had its own baked-in translucency. The procedural marks
+        // use the boot CanvasGroup and independent per-ladder visibility instead.
+        tint.a = 1;
+        _lines!.Refresh(up, eye, _hud.Orientation, tint);
     }
 
-    private void Update()
+    private bool CreateDisplay()
     {
-        if (!_hasBuiltSlices) return;
-        RefreshCockpitTransform();
-        if (_sliceRoot == null || _cockpitTransform == null) return;
-        
-        _sliceRoot.transform.position = Vector3.zero;
-        
-        
-        var inverseCockpitRotation = Quaternion.Inverse(_cockpitTransform.rotation);
-        var targetUp = inverseCockpitRotation * Vector3.up;
-        var planeReference = Vector3.forward;
-        
-        var targetRight = Vector3.Cross(targetUp, planeReference).normalized;
-        var targetForward = Vector3.Cross(targetUp, targetRight).normalized;
-        
-        _sliceRoot.transform.rotation = Quaternion.LookRotation(targetForward, targetUp);
-        
-        _sourcePitchCompass.enabled = false;
-    }
-
-
-    
-    private void BuildSlices()
-    {
-        if (_hasBuiltSlices)
+        _source = PitchField.GetValue(_flight) as RawImage;
+        var text = transform.Find("HMDCenter/Bearing/Bearing_Value")?.GetComponent<TMP_Text>();
+        if (_source == null || text == null || text.font == null) return false;
+        var shader = Shader.Find("Sprites/Default");
+        if (shader == null || !shader.isSupported)
         {
-            return;
-        }
-        _flightHud = GetComponent<FlightHud>();
-        if (_flightHud == null)
-        {
-            Debug.LogWarning($"{nameof(PitchCompassBehavior)}: Could not find FlightHud on {name}");
-            return;
-        }
-
-        if (!RefreshCockpitTransform())
-        {
-            Debug.LogWarning($"{nameof(PitchCompassBehavior)}: Could not find cockpitTransform");
-            return;
-        }
-
-        _sourcePitchCompass = PitchCompassField.GetValue(_flightHud) as RawImage;
-        if (_sourcePitchCompass == null)
-        {
-            Debug.LogWarning($"{nameof(PitchCompassBehavior)}: Could not find pitchCompass RawImage");
-            return;
-        }
-
-        var sourceTexture = _sourcePitchCompass.texture;
-        if (sourceTexture == null)
-        {
-            Debug.LogWarning($"{nameof(PitchCompassBehavior)}: pitchCompass has no texture");
-            return;
-        }
-
-        var sourceRectTransform = _sourcePitchCompass.rectTransform;
-        _fullTextureDisplayHeight = sourceRectTransform.rect.height / _sourcePitchCompass.uvRect.height;
-        _sliceRoot = CreateSliceRoot(sourceRectTransform);
-
-        for (var sliceIndex = 0; sliceIndex < FullPitchStepCount; sliceIndex++)
-        {
-            var slice = CreateSliceImage(sourceTexture, sliceIndex);
-            
-            var pitchDegrees = 90f - sliceIndex * PitchStepDegrees;
-            var oppositePitchDegrees = pitchDegrees + 180;
-            var opposite = Instantiate(slice);
-            
-            slice.transform.Rotate(Vector3.right, pitchDegrees);
-            slice.transform.Rotate(Vector3.forward, 180, Space.Self);
-            slice.transform.position = slice.transform.forward * 1000f;
-            
-            opposite.transform.Rotate(Vector3.right, oppositePitchDegrees);
-            opposite.transform.Rotate(Vector3.forward, 180, Space.Self);
-            opposite.transform.position = opposite.transform.forward * 1000f;
-            
-            slice.transform.SetParent(_sliceRoot, true);
-            opposite.transform.SetParent(_sliceRoot, true);
-
-            slice.transform.localScale = new Vector3(0.8f, 0.8f, 0.8f);
-            opposite.transform.localScale = new Vector3(0.8f, 0.8f, 0.8f);
-        }
-        
-        // The slices live on their own layer so only the depth-testing ClippedHudCamera
-        // renders them: cockpit geometry occludes them, leaving the ladder visible only
-        // through the windscreen.
-        LayerHelper.SetLayerRecursive(_sliceRoot, LayerHelper.GetVrUiClippedHudLayer());
-
-        _hasBuiltSlices = true;
-        Debug.Log($"{nameof(PitchCompassBehavior)}: Split pitch compass into {SliceCount} slices");
-    }
-
-    private bool RefreshCockpitTransform()
-    {
-        if (_flightHud == null)
-        {
+            Debug.LogWarning("[NOVR] No depth-tested pitch shader. Keeping the game tape.");
+            enabled = false;
             return false;
         }
 
-        var cockpitTransform = CockpitTransformField.GetValue(_flightHud) as Transform;
-        if (cockpitTransform == null)
-        {
-            return false;
-        }
+        _originalEnabled = _source.enabled;
+        _lineMaterial = new Material(shader) { name = "NOVR Pitch Lines" };
+        // Keep the UI atlas and its shader paired. The mesh glow preset
+        // uses a different vertex layout from the game's canvas readouts.
+        var font = text.font;
+        _textMaterial = new Material(text.fontSharedMaterial) { name = "NOVR Pitch Numbers" };
+        _textMaterial.DisableKeyword("GLOW_ON");
+        _textMaterial.DisableKeyword("UNDERLAY_ON");
+        _textMaterial.SetFloat("_ZTestMode", (float)UnityEngine.Rendering.CompareFunction.LessEqual);
 
-        _cockpitTransform = cockpitTransform;
+        // Keep the avionics boot group name and the separate cockpit depth pass.
+        _root = new GameObject("NOVR_PitchCompassSlices", typeof(RectTransform), typeof(Canvas))
+            .GetComponent<RectTransform>();
+        _root.SetParent(transform, false);
+        _root.GetComponent<Canvas>().additionalShaderChannels |= AdditionalCanvasShaderChannels.TexCoord1 |
+            AdditionalCanvasShaderChannels.Normal | AdditionalCanvasShaderChannels.Tangent;
+        _root.sizeDelta = new Vector2(2100, 2100);
+        var go = new GameObject("Spherical pitch", typeof(RectTransform), typeof(PitchLadderGraphic));
+        go.transform.SetParent(_root, false);
+        _lines = go.GetComponent<PitchLadderGraphic>();
+        _lines.rectTransform.sizeDelta = _root.sizeDelta;
+        _lines.raycastTarget = false;
+        _lines.material = _lineMaterial;
+        _lines.Initialize(transform, font, _textMaterial);
+        LayerHelper.SetLayerRecursive(_root, LayerHelper.GetVrUiClippedHudLayer());
+
+        Debug.Log($"[NOVR] Dual spherical pitch display ready, font {font.name}");
         return true;
     }
 
-    private RectTransform CreateSliceRoot(RectTransform sourceRectTransform)
+    private void SetVisible(bool visible)
     {
-        var existing = _flightHud.transform.parent.Find(SliceRootName);
-        if (existing != null)
-        {
-            Destroy(existing.gameObject);
-        }
-
-        // The nested Canvas makes the slices a separate render batch culled by the slice
-        // root's own layer, instead of the parent FlightHud canvas layer.
-        var root = new GameObject(SliceRootName, typeof(RectTransform), typeof(Canvas)).GetComponent<RectTransform>();
-
-        root.SetParent(_flightHud.transform, false);
-        root.anchorMin = sourceRectTransform.anchorMin;
-        root.anchorMax = sourceRectTransform.anchorMax;
-        root.pivot = sourceRectTransform.pivot;
-        root.anchoredPosition = sourceRectTransform.anchoredPosition;
-        root.sizeDelta = new Vector2(sourceRectTransform.rect.width, _fullTextureDisplayHeight);
-        root.localScale = sourceRectTransform.localScale;
-        root.localRotation = sourceRectTransform.localRotation;
-        root.SetSiblingIndex(sourceRectTransform.GetSiblingIndex() + 1);
-        root.position = Vector3.zero;
-        return root;
+        if (_root == null) return;
+        if (_root.gameObject.activeSelf != visible) _root.gameObject.SetActive(visible);
+        if (_source != null) _source.enabled = !visible && _originalEnabled;
     }
 
-    private GameObject CreateSliceImage(Texture sourceTexture, int sliceIndex)
-    {
-        if (sliceIndex == 0)
-        {
-            return CreateWrappedEndCapSliceImage(sourceTexture);
-        }
-
-        var normalizedPitchCenter = sliceIndex / (float)FullPitchStepCount;
-        var normalizedSliceHeight = 1f / FullPitchStepCount;
-        var normalizedSliceCenter = Mathf.Lerp(1f, 0f, normalizedPitchCenter);
-        var normalizedSliceBottom = Mathf.Clamp01(normalizedSliceCenter - normalizedSliceHeight * 0.5f);
-        var pitchDegrees = 90f - sliceIndex * PitchStepDegrees;
-
-        var sliceObject = new GameObject($"PitchCompassSlice_{pitchDegrees:+00;-00;000}", typeof(RectTransform), typeof(RawImage));
-        var sliceTransform = sliceObject.GetComponent<RectTransform>();
-        sliceTransform.SetParent(_sliceRoot, false);
-        sliceTransform.anchorMin = new Vector2(0.5f, 0f);
-        sliceTransform.anchorMax = new Vector2(0.5f, 0f);
-        sliceTransform.pivot = new Vector2(0.5f, 0.5f);
-        sliceTransform.anchoredPosition = new Vector2(0f, normalizedSliceBottom * _fullTextureDisplayHeight);
-        sliceTransform.sizeDelta = new Vector2(_sourcePitchCompass.rectTransform.rect.width, normalizedSliceHeight * _fullTextureDisplayHeight);
-
-        var sliceImage = sliceObject.GetComponent<RawImage>();
-        sliceImage.texture = sourceTexture;
-        sliceImage.color = _sourcePitchCompass.color;
-        sliceImage.material = GetDepthTestedMaterial();
-        sliceImage.raycastTarget = false;
-        sliceImage.uvRect = new Rect(0f, normalizedSliceBottom, 1f, normalizedSliceHeight);
-        return sliceObject;
- 
-    } 
-
-    private GameObject CreateWrappedEndCapSliceImage(Texture sourceTexture)
-    {
-        const int sliceIndex = 0;
-        var normalizedSliceHeight = 1f / FullPitchStepCount;
-        var normalizedHalfHeight = normalizedSliceHeight * 0.5f;
-        var pitchDegrees = 90f - sliceIndex * PitchStepDegrees;
-
-        var sliceObject = new GameObject($"PitchCompassSlice_{pitchDegrees:+00;-00;000}_Wrapped", typeof(RectTransform));
-        var sliceTransform = sliceObject.GetComponent<RectTransform>();
-        sliceTransform.SetParent(_sliceRoot, false);
-        sliceTransform.anchorMin = new Vector2(0.5f, 0f);
-        sliceTransform.anchorMax = new Vector2(0.5f, 0f);
-        sliceTransform.pivot = new Vector2(0.5f, 0.5f);
-        sliceTransform.anchoredPosition = Vector2.zero;
-        sliceTransform.sizeDelta = new Vector2(_sourcePitchCompass.rectTransform.rect.width, normalizedSliceHeight * _fullTextureDisplayHeight);
-
-        CreateWrappedEndCapHalf(sourceTexture, sliceTransform, "Top", 0f, 1f - normalizedHalfHeight, normalizedHalfHeight);
-        CreateWrappedEndCapHalf(sourceTexture, sliceTransform, "Bottom", normalizedHalfHeight, 0f, normalizedHalfHeight);
-
-        return sliceObject;
-    }
-
-    private void CreateWrappedEndCapHalf(
-        Texture sourceTexture,
-        RectTransform parent,
-        string nameSuffix,
-        float normalizedLocalBottom,
-        float normalizedUvBottom,
-        float normalizedHalfHeight)
-    {
-        var halfObject = new GameObject($"PitchCompassSlice_Wrapped_{nameSuffix}", typeof(RectTransform), typeof(RawImage));
-        var halfTransform = halfObject.GetComponent<RectTransform>();
-        halfTransform.SetParent(parent, false);
-        halfTransform.anchorMin = new Vector2(0f, 0f);
-        halfTransform.anchorMax = new Vector2(1f, 0f);
-        halfTransform.pivot = new Vector2(0.5f, 0f);
-        halfTransform.anchoredPosition = new Vector2(0f, normalizedLocalBottom * _fullTextureDisplayHeight);
-        halfTransform.sizeDelta = new Vector2(0f, normalizedHalfHeight * _fullTextureDisplayHeight);
-
-        var halfImage = halfObject.GetComponent<RawImage>();
-        halfImage.texture = sourceTexture;
-        halfImage.color = _sourcePitchCompass.color;
-        halfImage.material = GetDepthTestedMaterial();
-        halfImage.raycastTarget = false;
-        halfImage.uvRect = new Rect(0f, normalizedUvBottom, 1f, normalizedHalfHeight);
-    }
-
-    // Sprites/Default declares no ZTest state, so it depth-tests with the LEqual default,
-    // unlike the game's HUD shader which renders with ZTest Always.
-    private Material GetDepthTestedMaterial()
-    {
-        if (_depthTestedMaterial != null)
-        {
-            return _depthTestedMaterial;
-        }
-
-        var shader = Shader.Find("Sprites/Default");
-        if (shader == null)
-        {
-            Debug.LogWarning($"{nameof(PitchCompassBehavior)}: Sprites/Default not found, cockpit geometry will not occlude the pitch compass");
-            return _sourcePitchCompass.material;
-        }
-
-        _depthTestedMaterial = new Material(shader) { name = "NOVR_PitchCompass_DepthTested" };
-        return _depthTestedMaterial;
-    }
+    private void OnDisable() => SetVisible(false);
 
     private void OnDestroy()
     {
-        if (_depthTestedMaterial != null)
+        if (_root != null) Destroy(_root.gameObject);
+        if (_lineMaterial != null) Destroy(_lineMaterial);
+        if (_textMaterial != null) Destroy(_textMaterial);
+    }
+}
+
+// A single batch for the arcs. Text objects are reused across tiers and aircraft.
+public sealed class PitchLadderGraphic : Graphic
+{
+    private readonly List<(Vector3 A, Vector3 B, Vector3 Normal, Color32 Tint)> _segments = new(1024);
+    private readonly TextMeshProUGUI[] _labels = new TextMeshProUGUI[24];
+    private readonly string[] _numbers = new string[37];
+    private readonly List<(Transform Anchor, Vector2 HalfSize)> _instruments = new();
+    private readonly List<(Vector3 Direction, Vector3 Right, Vector3 Up)> _holes = new();
+    private Transform _hud = null!;
+    private HUDAppManager? _aircraft;
+    private Vector3 _forward, _eyeUp;
+    private Builder _builder = null!;
+    private int _used;
+    private float _visorRadius;
+    private Color _tint;
+
+    internal void Initialize(Transform hud, TMP_FontAsset font, Material material)
+    {
+        _hud = hud;
+        _builder = new Builder(this);
+        for (var i = 0; i < _numbers.Length; i++)
+            _numbers[i] = ((i - 18) * 5).ToString("+0;-0;0");
+        for (var i = 0; i < _labels.Length; i++)
         {
-            Destroy(_depthTestedMaterial);
+            var label = new GameObject("Pitch number", typeof(RectTransform), typeof(TextMeshProUGUI))
+                .GetComponent<TextMeshProUGUI>();
+            label.transform.SetParent(transform, false);
+            label.raycastTarget = false;
+            label.font = font;
+            label.fontSharedMaterial = material;
+            label.alignment = TextAlignmentOptions.Center;
+            label.rectTransform.sizeDelta = new Vector2(100, 44);
+            label.enabled = false;
+            _labels[i] = label;
+        }
+        CacheInstruments();
+    }
+
+    private void CacheInstruments()
+    {
+        _instruments.Clear();
+        _aircraft = SceneSingleton<HUDAppManager>.i;
+        Add(_hud, "HUDCenter/waterline", 46, 15);
+        Add(_hud, "HUDCenter/compass/NOVR Bearing Tape", BearingTape.Width / 2, 80);
+        Add(_hud, "HMDCenter/LowerLeftPanel/HUDMapAnchor", 96, 96);
+        Add(_hud, "HMDCenter/Bearing", 50, 14);
+        Add(_hud, "HMDCenter/ArtificialHorizon", 26, 26);
+        var panel = _hud.Find("HUDCenter/TopRightPanel");
+        if (panel != null)
+        {
+            Add(panel, "weaponPanel/weaponImage", 66, 36);
+            Add(panel, "countermeasuresBackground/countermeasuresImage", 44, 36);
+            Add(panel, "PowerPanel/charge Label", 90, 17);
+        }
+        if (_aircraft == null) return;
+        var root = _aircraft.transform;
+        Add(root, "speedGauge/Airspeed", 42, 15);
+        Add(root, "Altitude", 46, 35);
+        Add(root, "AoAGauge/AOA", 38, 13);
+        Add(root, "machIndicator/MachDisplay", 38, 13);
+        Add(root, "Gindicator/gForce", 38, 13);
+        Add(root, "Gindicator/gMax", 38, 13);
+        Add(root, "AoAGauge/AOA/Label", 10, 13);
+        Add(root, "machIndicator/MachDisplay/Label", 10, 13);
+        Add(root, "Gindicator/gForce/Label", 10, 13);
+        Add(root, "fuelGauge/fuelArc", 28, 116);
+        Add(root, "throttleGauge/throttleArc", 28, 116);
+        Add(root, "throttleGauge_AB/throttleArc", 28, 116);
+        Add(root, "GameTimeObject", 46, 24);
+        Add(root, "OtherTimeObject", 54, 24);
+        Add(root, "BearingObject", 32, 14);
+
+        void Add(Transform parent, string path, float x, float y)
+        {
+            var anchor = parent.Find(path);
+            if (anchor != null) _instruments.Add((anchor, new Vector2(x, y)));
+        }
+    }
+
+    internal void Refresh(Vector3 up, Transform eye, Quaternion visor, Color tint)
+    {
+        _forward = eye.forward;
+        _eyeUp = visor * Vector3.up;
+        _tint = tint;
+        if (!ReferenceEquals(_aircraft, SceneSingleton<HUDAppManager>.i)) CacheInstruments();
+        _holes.Clear();
+        var config = ModConfiguration.Instance;
+        if (config.PitchDeclutter.Value)
+        {
+            foreach (var (anchor, half) in _instruments)
+            {
+                if (anchor == null || !anchor.gameObject.activeInHierarchy) continue;
+                var direction = (anchor.position - eye.position).normalized;
+                if (Vector3.Dot(direction, _forward) < .1f) continue;
+                _holes.Add((direction, anchor.right * (1000 / half.x), anchor.up * (1000 / half.y)));
+            }
+        }
+        _segments.Clear();
+        var previous = _used;
+        _used = 0;
+        _visorRadius = NOVRFlightHudBehavior.Radius;
+        var visorOpacity = config.ShowHmdPitchLadder.Value ? config.VisorPitchOpacity.Value : 0f;
+        _builder.Draw(up, visor * Vector3.forward, visor * Vector3.right, _eyeUp, config.VisorPitchWidth.Value, visorOpacity);
+        for (var i = _used; i < previous; i++) _labels[i].enabled = false;
+        SetVerticesDirty();
+    }
+
+    private bool Obscured(Vector3 direction)
+    {
+        foreach (var (center, right, up) in _holes)
+        {
+            var delta = direction - center;
+            if (delta.sqrMagnitude < .13f && Mathf.Abs(Vector3.Dot(delta, right)) < 1 &&
+                Mathf.Abs(Vector3.Dot(delta, up)) < 1) return true;
+        }
+        return false;
+    }
+
+    private sealed class Builder : PitchLadderGeometry
+    {
+        private readonly PitchLadderGraphic _owner;
+        internal Builder(PitchLadderGraphic owner) => _owner = owner;
+
+        protected override void Stroke(Vector3 a, Vector3 b, float thickness, float alpha)
+        {
+            var middle = (a + b) * .5f;
+            if (Vector3.Dot(middle, _owner._forward) <= 0 || _owner.Obscured(middle)) return;
+            var radius = IsVisorWindow ? _owner._visorRadius : 1000f;
+            var normal = Vector3.Cross(middle, b - a).normalized * (thickness * radius / 2000f);
+            var color = _owner._tint;
+            color.a = alpha;
+            _owner._segments.Add((a * radius, b * radius, normal, color));
+        }
+
+        protected override void Number(Vector3 point, int degrees, float angle, float alpha, bool small)
+        {
+            if (_owner._used == _owner._labels.Length || _owner.Obscured(point)) return;
+            var label = _owner._labels[_owner._used++];
+            label.enabled = true;
+            label.text = _owner._numbers[18 + degrees / 5];
+            label.fontSize = small ? 20 : 25;
+            var color = _owner._tint;
+            color.a = alpha;
+            label.color = color;
+            var radius = small ? _owner._visorRadius : 1000f;
+            label.transform.localScale = Vector3.one * (radius / 1000);
+            label.transform.SetLocalPositionAndRotation(point * radius,
+                Quaternion.LookRotation(point, _owner._eyeUp) * Quaternion.AngleAxis(angle, Vector3.forward));
+        }
+    }
+
+    protected override void OnPopulateMesh(VertexHelper mesh)
+    {
+        mesh.Clear();
+        foreach (var (a, b, n, tint) in _segments)
+        {
+            var i = mesh.currentVertCount;
+            mesh.AddVert(a - n, tint, Vector2.zero);
+            mesh.AddVert(a + n, tint, Vector2.zero);
+            mesh.AddVert(b + n, tint, Vector2.zero);
+            mesh.AddVert(b - n, tint, Vector2.zero);
+            mesh.AddTriangle(i, i + 1, i + 2);
+            mesh.AddTriangle(i, i + 2, i + 3);
         }
     }
 }

@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
@@ -6,12 +7,12 @@ namespace NOVR.PatchHelper;
 
 public static class PatchLoader
 {
-    public static void Apply(Harmony harmony)
+    public static void Apply(Harmony harmony) => ApplyForTypes(harmony, Assembly.GetExecutingAssembly().GetTypes());
+
+    internal static void ApplyForTypes(Harmony harmony, params Type[] types)
     {
         LogInfo("Applying...");
-        var methods = Assembly.GetExecutingAssembly()
-            .GetTypes()
-            .SelectMany(t => t.GetMethods(
+        var methods = types.SelectMany(t => t.GetMethods(
                 BindingFlags.Static |
                 BindingFlags.Public |
                 BindingFlags.NonPublic));

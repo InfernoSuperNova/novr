@@ -34,6 +34,13 @@ public class ModConfiguration
     public readonly ConfigEntry<bool> SavePositionTrigger;
     public readonly ConfigEntry<float> MapClickMaxRadius;
     public readonly ConfigEntry<float> HudMinimapOpacity;
+    public readonly ConfigEntry<bool> ShowHmdPitchLadder;
+    public readonly ConfigEntry<bool> WorldSpaceContactIcons;
+    public readonly ConfigEntry<bool> LinearContactDepth;
+    public readonly ConfigEntry<float> VisorPitchOpacity;
+    public readonly ConfigEntry<float> VisorPitchWidth;
+    public readonly ConfigEntry<bool> PitchDeclutter;
+    public readonly ConfigEntry<float> VisorDistance;
     public readonly ConfigEntry<float> RenderScale;
 
     private readonly Dictionary<string, (ConfigEntry<float> Forward, ConfigEntry<float> Right)> _perPlaneEntries = new();
@@ -47,7 +54,7 @@ public class ModConfiguration
             "General",
             "Target Designator Overshoot",
             1.2f,
-            "How much the target designator should multiply rotation to make for easier high off boresight target designation. Set to 1.0 to disable");
+            "Angular gain for the target designator and visor instruments. Set to 1.0 for unamplified head rotation.");
 
         EnableNativeMenuUi = config.Bind(
             "Experimental",
@@ -184,6 +191,24 @@ public class ModConfiguration
             1.0f,
             "Opacity of the in-cockpit minimap (the small map in the HUD, not the full clickable map). " +
             "1.0 is fully opaque, 0.0 hides it completely. Applies only when the minimap is shown; the full map view is unaffected.");
+
+        VisorDistance = config.Bind("HUD", "Visor Distance", 4f,
+            new ConfigDescription("Distance in metres for visor instruments. 1000 restores distant focus.",
+                new AcceptableValueRange<float>(2, 1000)));
+        ShowHmdPitchLadder = config.Bind("HUD", "Show HMD Pitch Ladder", true,
+            "Show the secondary pitch ladder that follows your head.");
+        WorldSpaceContactIcons = config.Bind("HUD", "World-Space Contact Icons", true,
+            "Use contact range to give HUD icons stereo depth while preserving their apparent size.");
+        LinearContactDepth = config.Bind("HUD", "Linear Contact Depth", true,
+            "Use 1% of contact range for depth instead of the square-root curve. Both are limited to 6–128 metres.");
+        VisorPitchOpacity = config.Bind("HUD", "Visor Pitch Opacity", .72f,
+            new ConfigDescription("Maximum opacity of the secondary pitch ladder. Set to zero for the nose ladder alone.",
+                new AcceptableValueRange<float>(0, 1)));
+        VisorPitchWidth = config.Bind("HUD", "Visor Pitch Width", .60f,
+            new ConfigDescription("Horizontal span of the visor ladder relative to the nose ladder.",
+                new AcceptableValueRange<float>(.4f, 1)));
+        PitchDeclutter = config.Bind("HUD", "Pitch Declutter", true,
+            "Leave gaps in the pitch ladder around flight instruments and the minimap.");
 
         RenderScale = config.Bind(
             "Performance",

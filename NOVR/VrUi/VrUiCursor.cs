@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Reflection;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -74,8 +75,12 @@ public class VrUiCursor: NOVRBehaviour
     private Mouse? _realMouse;
     private bool _mapWasMaximized;
     private bool _mapMouseHasMoved;
-    private int _lastMapMfdHotkeyFrame = -1;
+    private int _lastMapHotkeyFrame = -1;
     private bool _mapMfdSelectCaptured;
+    private static readonly AccessTools.FieldRef<GameplayUI, Button> SelectAircraftButton =
+        AccessTools.FieldRefAccess<GameplayUI, Button>("selectAircraftButton");
+    private static readonly AccessTools.FieldRef<AircraftSelectionMenu, Button> FlyButton =
+        AccessTools.FieldRefAccess<AircraftSelectionMenu, Button>("flyButton");
     private bool _isOffscreen;
     private Canvas? _activeCanvas;
     private bool _hasActiveCanvas;
@@ -651,22 +656,29 @@ public class VrUiCursor: NOVRBehaviour
         !_mapMouseHasMoved && IsRealCursorVisible() &&
         (!_mapWasMaximized || _realMouse == null || _realMouse.delta.ReadValue().sqrMagnitude == 0f);
 
-    internal bool TryClickMapMfd(bool fromSelect)
+    internal bool TryClickMapButton(bool fromSelect)
     {
-        if (!IsMapGazeActive) return false;
-        if (_lastMapMfdHotkeyFrame == Time.frameCount)
+        if (!global::DynamicMap.mapMaximized || !Application.isFocused || !isActiveAndEnabled ||
+            _controllerModeActive || !IsRealCursorVisible()) return false;
+        var gazeActive = IsMapGazeActive;
+        if (fromSelect && !gazeActive) return false;
+        if (_lastMapHotkeyFrame == Time.frameCount)
         {
             _mapMfdSelectCaptured |= fromSelect;
             return true;
         }
 
+        // MapControls can run before the cursor's Update. Probe using the current pose.
+        UpdateCursorAngles(ModConfiguration.Instance.MouseCursorFollowsHead.Value, gazeActive);
+        Vector2 screenPoint = GetScreenPoint();
+        if (_isOffscreen || !IsActive || !_hasActiveCanvas || _activeCanvas == null) return false;
+        return ClickMapButton(_activeCanvas, screenPoint, gazeActive, fromSelect);
+    }
+
+    internal bool ClickMapButton(Canvas canvas, Vector2 screenPoint, bool gazeActive, bool fromSelect)
+    {
         var eventSystem = EventSystem.current;
         if (eventSystem == null) return false;
-
-        // MapControls can run before the cursor's Update. Probe using the current head pose.
-        UpdateCursorAngles(followsHead: false, useMapGaze: true);
-        Vector2 screenPoint = GetScreenPoint();
-        if (_isOffscreen || !_hasActiveCanvas || _activeCanvas == null) return false;
 
         var press = new PointerEventData(eventSystem)
         {
@@ -677,17 +689,19 @@ public class VrUiCursor: NOVRBehaviour
             clickTime = Time.unscaledTime,
             eligibleForClick = true,
         };
-        RaycastPointer(_activeCanvas, press);
+        RaycastPointer(canvas, press);
         if (_raycastResults.Count == 0) return false;
         var hit = _raycastResults[0];
         var clickTarget = ExecuteEvents.GetEventHandler<IPointerClickHandler>(hit.gameObject);
-        if (clickTarget == null || clickTarget.GetComponentInParent<global::VirtualMFD>() == null)
+        if (clickTarget == null ||
+            (!(gazeActive && clickTarget.GetComponentInParent<global::VirtualMFD>() != null) &&
+             (fromSelect || !IsMapSpawnButton(clickTarget))))
             return false;
         if (clickTarget.TryGetComponent<Selectable>(out var selectable) &&
             (!selectable.isActiveAndEnabled || !selectable.IsInteractable()))
             return false;
 
-        _lastMapMfdHotkeyFrame = Time.frameCount;
+        _lastMapHotkeyFrame = Time.frameCount;
         _mapMfdSelectCaptured |= fromSelect;
 
         // If the same physical button is also left click, let the normal pointer release click once.
@@ -700,6 +714,16 @@ public class VrUiCursor: NOVRBehaviour
         ExecuteEvents.ExecuteHierarchy(clickTarget, press, ExecuteEvents.pointerUpHandler);
         ExecuteEvents.Execute(clickTarget, press, ExecuteEvents.pointerClickHandler);
         return true;
+    }
+
+    private static bool IsMapSpawnButton(GameObject target)
+    {
+        var gameplay = SceneSingleton<GameplayUI>.i;
+        if (!target.TryGetComponent<Button>(out var button)) return false;
+        if (gameplay != null && button == SelectAircraftButton(gameplay)) return true;
+
+        var selector = target.GetComponentInParent<AircraftSelectionMenu>();
+        return selector != null && button == FlyButton(selector);
     }
 
     internal bool ConsumeMapMfdSelectRelease()

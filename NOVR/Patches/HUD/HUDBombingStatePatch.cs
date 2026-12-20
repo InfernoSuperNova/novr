@@ -31,19 +31,19 @@ internal static class HUDBombingStatePatch
     
     
     
+    [PatchPrefix(typeof(HUDBombingState), nameof(HUDBombingState.UpdateWeaponDisplay))]
+    private static void PrepareDisplay(HUDBombingState __instance)
+    {
+        if (!APIBus.UsesVrHudProjection) return;
+        __instance.transform.localPosition = Vector3.zero;
+        __instance.transform.rotation = APIBus.CockpitHudCamera.transform.rotation;
+    }
+
     [PatchPostfix(typeof(HUDBombingState), nameof(HUDBombingState.UpdateWeaponDisplay))]
     private static void UpdateWeaponDisplay(HUDBombingState __instance, Aircraft aircraft)
     {
-        var mainCamera = APIBus.MainCamera;
-        var cockpitHudCamera = APIBus.CockpitHudCamera;
-        if (mainCamera == null || cockpitHudCamera == null || aircraft == null)
-            return;
-
-        __instance.transform.localPosition = Vector3.zero;
-        __instance.transform.rotation = cockpitHudCamera.transform.rotation;
-
+        if (!APIBus.UsesVrHudProjection || APIBus.MainCamera == null || aircraft == null) return;
         UpdateCcrpDisplay(__instance, aircraft);
-        UpdateCcipDisplay(__instance);
     }
 
     private static void UpdateCcrpDisplay(global::HUDBombingState state, Aircraft aircraft)
@@ -53,7 +53,9 @@ internal static class HUDBombingStatePatch
         var dropCountdown = DropCountdownRef(state);
         var ccrpFallTime = CcrpFallTimeRef(state);
         var cockpitHudCamera = APIBus.CockpitHudCamera;
-        if (alignmentBar == null || cockpitHudCamera == null || !alignmentBar.gameObject.activeSelf)
+        // Stock activates the GameObject for CCRP. The Image can be disabled
+        // by a previous projection, so keep checking while CCRP is active.
+        if (alignmentBar == null || cockpitHudCamera == null || !alignmentBar.gameObject.activeInHierarchy)
             return;
 
         var averageTargetPosition = AverageTargetPositionRef(state);
@@ -66,12 +68,13 @@ internal static class HUDBombingStatePatch
         if (!VrHudProjectionHelper.TryProjectToCockpitHud(upperWorldPosition, out var upperHudPosition) ||
             !VrHudProjectionHelper.TryProjectToCockpitHud(lowerWorldPosition, out var lowerHudPosition))
         {
-            alignmentBar.gameObject.SetActive(false);
+            alignmentBar.enabled = false;
             return;
         }
 
         alignmentBar.transform.position = upperHudPosition;
         alignmentBar.transform.rotation = VrHudProjectionHelper.GetRotationAlongHudSegment(upperHudPosition, lowerHudPosition, cockpitHudCamera);
+        alignmentBar.enabled = true;
 
         if (ccrpCircle != null)
             ccrpCircle.transform.rotation = cockpitHudCamera.transform.rotation;
@@ -83,14 +86,19 @@ internal static class HUDBombingStatePatch
             ccrpFallTime.transform.rotation = cockpitHudCamera.transform.rotation;
     }
 
-    private static void UpdateCcipDisplay(global::HUDBombingState state)
+    // Stock applies its desktop camera rejection inside this method. This
+    // postfix runs only when the game requests the CCIP display.
+    [PatchPostfix(typeof(HUDBombingState), "UpdatePipperPosition")]
+    private static void UpdateCcipDisplay(global::HUDBombingState __instance)
     {
+        if (!APIBus.UsesVrHudProjection) return;
+        var state = __instance;
         var ccipPipper = CcipPipperRef(state);
         var ccipLine = CcipLineRef(state);
         var ccipFallTime = CcipFallTimeRef(state);
-        var velocityVector = SceneSingleton<FlightHud>.i.velocityVector;
+        var velocityVector = SceneSingleton<FlightHud>.i?.velocityVector;
         var cockpitHudCamera = APIBus.CockpitHudCamera;
-        if (ccipPipper == null || ccipLine == null || cockpitHudCamera == null || velocityVector == null || !ccipPipper.enabled)
+        if (ccipPipper == null || ccipLine == null || cockpitHudCamera == null)
             return;
 
         var ccipImpactPointSmoothed = CcipImpactPointSmoothedRef(state);
@@ -99,11 +107,22 @@ internal static class HUDBombingStatePatch
         {
             ccipPipper.enabled = false;
             ccipLine.enabled = false;
+            if (ccipFallTime != null) ccipFallTime.enabled = false;
             return;
         }
 
+        ccipPipper.enabled = true;
         ccipPipper.transform.position = pipperHudPosition;
         ccipPipper.transform.rotation = cockpitHudCamera.transform.rotation;
+
+        if (ccipFallTime != null)
+            ccipFallTime.transform.rotation = cockpitHudCamera.transform.rotation;
+
+        if (velocityVector == null || !velocityVector.isActiveAndEnabled)
+        {
+            ccipLine.enabled = false;
+            return;
+        }
 
         var velocityHudPosition = velocityVector.transform.position;
         var lineDirection = velocityHudPosition - pipperHudPosition;
@@ -123,10 +142,8 @@ internal static class HUDBombingStatePatch
             return;
         }
 
+        ccipLine.enabled = true;
         VrHudProjectionHelper.SetVerticalLine(ccipLine.transform, lineStart, lineEnd, cockpitHudCamera);
-
-        if (ccipFallTime != null)
-            ccipFallTime.transform.rotation = cockpitHudCamera.transform.rotation;
     }
 
 }

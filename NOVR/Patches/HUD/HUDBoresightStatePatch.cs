@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using HarmonyLib;
 using NOVR.PatchHelper;
+using NOVR.VrUi.HarmonyPatches;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -8,7 +9,6 @@ namespace NOVR.Patches.HUD;
 
 internal static class HUDBoresightStatePatch
 {
-    private const float HudDistance = 1000.0f;
     private static readonly AccessTools.FieldRef<HUDBoresightState, Image> ProjectedPositionRef =
         AccessTools.FieldRefAccess<HUDBoresightState, Image>("projectedPosition");
     private static readonly AccessTools.FieldRef<HUDBoresightState, Image> TargetPositionRef =
@@ -28,6 +28,7 @@ internal static class HUDBoresightStatePatch
     [PatchPostfix(typeof(HUDBoresightState), nameof(HUDBoresightState.UpdateWeaponDisplay))]
     private static void UpdateWeaponDisplay(HUDBoresightState __instance, Aircraft aircraft, List<Unit> targetList)
     {
+        if (!APIBus.UsesVrHudProjection) return;
         var mainCamera = APIBus.MainCamera;
         var cockpitHudCamera = APIBus.CockpitHudCamera;
         if (mainCamera == null || cockpitHudCamera == null || aircraft == null)
@@ -38,16 +39,23 @@ internal static class HUDBoresightStatePatch
         if (boresight == null)
             return;
 
-        //boresight.transform.forward = cockpitHudCamera.transform.forward;
         var gunDirectionRelative = GunDirectionRelativeRef(__instance);
         var gunDirection = aircraft.transform.TransformDirection(gunDirectionRelative);
-        var boresightWorldPosition = aircraft.transform.position + gunDirection * HudDistance;
-        if (TryProjectToCockpitHud(boresightWorldPosition, out var boresightHudPosition))
-            boresight.transform.position = boresightHudPosition;
+        var boresightWorldPosition = aircraft.transform.position + gunDirection * 3000f;
+        if (VrHudProjectionHelper.TryProjectToCockpitHud(boresightWorldPosition, out var boresightHudPosition))
+        {
+            boresight.transform.SetPositionAndRotation(boresightHudPosition, cockpitHudCamera.transform.rotation);
+            // The stock visibility check uses the camera rig's forward vector.
+            // Use the XR projection result for the view-facing decision.
+            boresight.enabled = !aircraft.gearDeployed;
+        }
+        else
+        {
+            boresight.enabled = false;
+        }
 
         if (targetDesignator != null)
         {
-            targetDesignator.transform.rotation = cockpitHudCamera.transform.rotation;
             targetDesignator.color = new Color(
                 0.0f,
                 1.0f,
@@ -93,8 +101,8 @@ internal static class HUDBoresightStatePatch
         if (boresight == null || targetPosition == null || projectedPosition == null || line == null || cockpitHudCamera == null)
             return;
 
-        if (!TryProjectToCockpitHud(target.transform.position, out var targetHudPosition) ||
-            !TryProjectToCockpitHud(aimPoint.ToLocalPosition(), out var aimHudPosition))
+        if (!VrHudProjectionHelper.TryProjectToCockpitHud(target.transform.position, out var targetHudPosition) ||
+            !VrHudProjectionHelper.TryProjectToCockpitHud(aimPoint.ToLocalPosition(), out var aimHudPosition))
             return;
 
         targetPosition.transform.position = targetHudPosition;
@@ -130,19 +138,4 @@ internal static class HUDBoresightStatePatch
         line.transform.localScale = new Vector3(magnitude, 1.0f, 1.0f);
     }
 
-    private static bool TryProjectToCockpitHud(Vector3 worldPosition, out Vector3 hudPosition)
-    {
-        hudPosition = Vector3.zero;
-        var mainCamera = APIBus.MainCamera;
-        var cockpitHudCamera = APIBus.CockpitHudCamera;
-        if (mainCamera == null || cockpitHudCamera == null)
-            return false;
-
-        var mainCameraLocal = mainCamera.transform.InverseTransformPoint(worldPosition);
-        if (mainCameraLocal.z <= 0.0f)
-            return false;
-
-        hudPosition = cockpitHudCamera.transform.TransformPoint(mainCameraLocal).normalized * HudDistance;
-        return true;
-    }
 }

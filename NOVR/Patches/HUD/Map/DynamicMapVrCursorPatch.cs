@@ -24,7 +24,7 @@ internal static class DynamicMapVrCursorPatch
             var cursor = VrUiCursor.I;
             if (cursor != null && cursor.IsActive)
             {
-                if (!cursor.TryClickMapMfd(fromSelect: true))
+                if (!cursor.TryClickMapButton(fromSelect: true))
                     cursor.SimulateLeftClick();
                 return false;
             }
@@ -33,12 +33,12 @@ internal static class DynamicMapVrCursorPatch
     }
 
     [HarmonyPatch(typeof(global::DynamicMap), "MapControls")]
-    private static class MapMfdFirePatch
+    private static class MapButtonFirePatch
     {
         private static void Postfix()
         {
             if (GameManager.playerInput?.GetButtonDown("Fire") == true)
-                VrUiCursor.I?.TryClickMapMfd(fromSelect: false);
+                VrUiCursor.I?.TryClickMapButton(fromSelect: false);
         }
     }
 

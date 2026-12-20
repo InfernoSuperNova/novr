@@ -1,14 +1,18 @@
 using System;
 using NOVR.VrUi;
 using UnityEngine;
+using UnityEngine.XR;
 
 namespace NOVR;
 
 public class APIBus : MonoBehaviour
 {
     #region API Properties
-    public static Camera MainCamera => _previousMainCamera;
-    public static Camera CockpitHudCamera => NOUIManager.I.CockpitHudCamera;
+    public static Camera MainCamera => SyntheticSceneCamera ?? _previousMainCamera;
+    public static Camera CockpitHudCamera => SyntheticHudCamera ?? NOUIManager.I.CockpitHudCamera;
+    internal static Camera? SyntheticSceneCamera { get; set; }
+    internal static Camera? SyntheticHudCamera { get; set; }
+    internal static bool UsesVrHudProjection => XRSettings.enabled || SyntheticHudCamera != null;
     public static GameObject CockpitHudReference => NOUIManager.I.CockpitHudReference;
     public static double AngleFromZero;
     //public static Vector3 TrackingCalibrationOffset => NOVRPoseDriver.TranslationCalibrationOffset;
