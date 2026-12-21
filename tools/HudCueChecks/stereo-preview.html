@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOVR stereo comparison</title>
+<style>
+:root{color-scheme:dark light;font:15px system-ui;accent-color:Highlight}
+body{margin:1.2rem auto;max-width:1500px;padding:0 1rem}
+header,nav,label,footer{display:flex;gap:.65rem;align-items:center;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+h1{font-size:1.25rem;margin:0}nav{margin:1rem 0}
+button,select{font:inherit;padding:.4rem .65rem}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
+canvas{width:100%;aspect-ratio:1;touch-action:none;cursor:grab;display:block}
+canvas:active{cursor:grabbing}
+figure{margin:0}figcaption,footer{padding:.5rem 0;font-variant-numeric:tabular-nums}
+@media(max-width:650px){section{grid-template-columns:1fr}}
+</style>
+<header><h1>NOVR stereo comparison</h1><span id="info"></span></header>
+<nav>
+<label>View <select id="pose"><option>Forward</option><option>Right</option><option>Left</option></select></label>
+<label>Eye <select id="eye"><option>Left</option><option>Right</option></select></label>
+<label>Compare <select id="mode">
+<option value="control">Control</option><option value="unmasked">Preview without cockpit coverage</option>
+<option value="repeat">Preview repeat</option><option value="restored">Restored control</option>
+</select></label>
+<button id="fit">Full view</button><button id="detail">Inspect change</button>
+<label>Zoom <input id="zoom" type="range" min="0" max="5" step=".125" value="0"><output id="scale"></output></label>
+</nav>
+<section>
+<figure><figcaption id="base"></figcaption><canvas aria-label="Reference eye"></canvas></figure>
+<figure><figcaption>Preview</figcaption><canvas aria-label="Optimized eye"></canvas></figure>
+</section>
+<footer><span>Drag either view to pan both. Use the wheel to zoom.</span><output aria-live="polite" id="status"></output></footer>
+<script>
+const data=/*DATA*/null;
+const el=id=>document.getElementById(id);
+const panes=Array.from(document.querySelectorAll('canvas'));
+const [width,height]=data.size;
+el('info').textContent='Inverno Highlands · '+width+' × '+height+' per eye · Frozen simulation';
+const key=()=>el('pose').selectedIndex+'-'+el('eye').selectedIndex;
+let x=width/2,y=height/2,images=[],generation=0,drag;
+const clamp=(a,min,max)=>Math.max(min,Math.min(max,a));
+function draw(){
+  const factor=2**Number(el('zoom').value),w=width/factor,h=height/factor;
+  x=clamp(x,w/2,width-w/2);
+  y=clamp(y,h/2,height-h/2);
+  el('scale').value=Number(factor.toFixed(1))+'×';
+  if(!images.length)return;
+  panes.forEach((canvas,i)=>{
+    const size=Math.min(width,Math.round(canvas.clientWidth*devicePixelRatio));
+    if(canvas.width!==size||canvas.height!==size)canvas.width=canvas.height=size;
+    const ctx=canvas.getContext('2d');
+    ctx.setTransform(1,0,0,-1,0,size);
+    ctx.imageSmoothingEnabled=w>size;
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(images[i],x-w/2,height-y-h/2,w,h,0,0,size,size);
+  });
+  el('status').value='Centre '+Math.round(x)+', '+Math.round(y)+' px';
+}
+async function load(){
+  const n=++generation;
+  el('status').value='Loading…';
+  el('base').textContent=el('mode').selectedOptions[0].textContent;
+  images=[];
+  panes.forEach(c=>c.width=1);
+  try{
+    const pair=await Promise.all([el('mode').value,'preview'].map(async mode=>{
+      const img=new Image();
+      img.src=data.files[mode+'-'+key()];
+      await img.decode();
+      return img;
+    }));
+    if(n!==generation)return;
+    images=pair;
+    draw();
+  }catch(e){if(n===generation)el('status').value='Capture unavailable. Keep the report beside its PNG files.'}
+}
+function fit(){el('zoom').value=0;draw()}
+el('fit').onclick=fit;
+el('detail').onclick=()=>{[x,y]=data.targets[key()];el('zoom').value=4;draw()};
+el('zoom').oninput=draw;
+el('mode').onchange=load;
+el('pose').onchange=el('eye').onchange=()=>{fit();load()};
+for(const c of panes){
+  c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,x,y]};
+  c.onlostpointercapture=()=>{drag=null};
+  c.onpointermove=e=>{
+    if(!drag||!c.hasPointerCapture(e.pointerId))return;
+    const ratio=width/c.clientWidth/2**Number(el('zoom').value);
+    x=drag[2]-(e.clientX-drag[0])*ratio;y=drag[3]-(e.clientY-drag[1])*ratio;draw();
+  };
+  c.onwheel=e=>{
+    e.preventDefault();
+    const old=Number(el('zoom').value),next=clamp(old-Math.sign(e.deltaY)*.25,0,5);
+    const delta=width*(2**(-old)-2**(-next));
+    x+=(e.offsetX/c.clientWidth-.5)*delta;y+=(e.offsetY/c.clientHeight-.5)*delta;
+    el('zoom').value=next;draw();
+  };
+}
+window.onresize=draw;
+load();
+</script>

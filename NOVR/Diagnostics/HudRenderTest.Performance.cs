@@ -122,6 +122,9 @@ internal sealed partial class HudRenderTest
             throw new InvalidOperationException("Expected low sea air start and clear-air mode");
         ClearAirOcclusionPatch.ForceRadialSeaForTest = seaMode == "reference";
         var lowInland = Environment.GetEnvironmentVariable("NOVR_LOW_INLAND");
+        var margins = lowInland == "bounds" && Environment.GetEnvironmentVariable("NOVR_AO_MARGINS") == "1"
+            ? new System.Collections.Generic.List<(int frame, string full, string half, string zero,
+                string surface, string other, string corners)>(1024) : null;
         if (lowInland != null && (!clearAir || ground || !InlandBenchmark || seaMode != null ||
             Environment.GetEnvironmentVariable("NOVR_PERF_WATER") == "1" || lowInland is not ("sphere" or "bounds")))
             throw new InvalidOperationException("Expected airborne Inverno clearance test");
@@ -186,7 +189,7 @@ internal sealed partial class HudRenderTest
         var runtimeMode = Environment.GetEnvironmentVariable("NOVR_TERRAIN_RUNTIME");
         var runtimeTiles = xr && runtimeMode is "1" or "startup";
         bool scenery = Environment.GetEnvironmentVariable("NOVR_SCENERY_RUNTIME") == "startup";
-        if (scenery && (!runtimeTiles || Environment.GetEnvironmentVariable("NOVR_PERF_SURVEY") is not (null or "terraindepth" or "solartiles" or "terrainfilter" or "terraincache" or "terrainfar" or "worldcopy" or "clearair" or "cloudquality" or "cloudhistory")))
+        if (scenery && (!runtimeTiles || Environment.GetEnvironmentVariable("NOVR_PERF_SURVEY") is not (null or "xrmesh" or "terrainnormals" or "terraindepth" or "solartiles" or "terrainfilter" or "terraincache" or "terrainfar" or "worldcopy" or "clearair" or "cloudquality" or "cloudhistory")))
             throw new InvalidOperationException("Scenery runtime requires a standalone terrain run");
         var terrain = runtimeTiles ? FindFirstObjectByType<VrCamera.TerrainTileController>() : null;
         if (runtimeTiles)
@@ -220,12 +223,15 @@ internal sealed partial class HudRenderTest
             yield return end;
         }
         bool liveCoverage = moving && Environment.GetEnvironmentVariable("NOVR_COCKPIT_COVERAGE") == "1";
-        if (liveCoverage && (!xr || occlude || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NOVR_PERF_SURVEY"))))
+        if (liveCoverage && (!xr || occlude ||
+            Environment.GetEnvironmentVariable("NOVR_PERF_SURVEY") is not (null or "" or "cloudhistory")))
         {
             Finish(false, "Live coverage requires moving XR without a panel mask or frozen survey.");
             yield break;
         }
         if (xr) ModConfiguration.Instance.CockpitCoverage.Value = liveCoverage;
+        bool vortexBypass = liveCoverage && aircraft.definition.name == "SmallFighter1";
+        if (vortexBypass) liveCoverage = false;
         var coverage = liveCoverage ? VrCamera.CockpitCoveragePass.Instance : null;
         var liveMode = Environment.GetEnvironmentVariable("NOVR_REBUILD_LIVE");
         var maskMode = Environment.GetEnvironmentVariable("NOVR_CLOUD_MASK_LIVE");
@@ -309,6 +315,7 @@ internal sealed partial class HudRenderTest
             !CloudReconstruction.FullGrid || CloudReconstruction.HorizontalEnabled != (horizontal != "fallback")))
             throw new InvalidOperationException("Unexpected horizontal cloud support");
         int expectedShared = 0;
+        int stockCloudPairs = 0;
         bool runtimeClouds = cloudMode is "active" or "restart" or "loss";
         if (cloudMode is "restart" or "loss")
         {
@@ -332,9 +339,14 @@ internal sealed partial class HudRenderTest
         // Timer allocation requires the active native cloud context. Wait
         // for runtime initialization and any simulated restarts first.
         bool profileGpu = Environment.GetEnvironmentVariable("NOVR_GPU_TIMERS") == "1";
-        if (profileGpu && !(reconstruct || cloudMode == "active" && CloudReconstruction.Enabled))
+        bool stockTimers = profileGpu && Environment.GetEnvironmentVariable("NOVR_GPU_STOCK") == "1";
+        if (stockTimers && (!xr || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11 ||
+            liveMode != null || cloudMode != null || CloudReconstruction.Enabled))
+            throw new InvalidOperationException("Stock GPU timing requires unmodified D3D11 XR clouds");
+        if (profileGpu && !stockTimers && !(reconstruct || cloudMode == "active" && CloudReconstruction.Enabled))
             throw new InvalidOperationException("GPU timers require active cloud reconstruction");
-        using var timers = profileGpu ? new GpuPassSurvey(main) : null;
+        bool traceGpu = xr && Directory.Exists(Path.Combine(_output, "ngfx"));
+        using var timers = profileGpu ? new GpuPassSurvey(main, traceGpu, stockTimers) : null;
         var tileMode = Environment.GetEnvironmentVariable("NOVR_TEST_TILES");
         using var liveTiles = xr && tileMode is ("reference" or "split") ? new TerrainTileTrial() : null;
         var split = tileMode == "split";
@@ -357,6 +369,8 @@ internal sealed partial class HudRenderTest
         float minElevation = 90, maxElevation = -90;
         bool lookingDown = xr && Environment.GetEnvironmentVariable("NOVR_SIMULATED_LOOK_DOWN") == "1";
         var intervals = new double[16384];
+        bool sustained = Environment.GetEnvironmentVariable("NOVR_SUSTAINED") == "1";
+        var routeSamples = sustained ? new (int frame, Vector3 position, Vector3 look)[intervals.Length] : null;
         var descent = seaMode == null && lowInland == null ? null : new (int frame, float height, float radial, float vertical, string status, bool skip)[intervals.Length];
         var details = xr && Environment.GetEnvironmentVariable("NOVR_DETAIL_SURVEY") == "1"
             ? new DetailSurvey(intervals.Length) : null;
@@ -370,6 +384,47 @@ internal sealed partial class HudRenderTest
         var terrainOrder = Environment.GetEnvironmentVariable("NOVR_TERRAIN_ORDER");
         var queueTest = Environment.GetEnvironmentVariable("NOVR_LATE_TERRAIN");
         bool privateOrder = queueTest == "1";
+        var liveLod = Environment.GetEnvironmentVariable("NOVR_LOD_RUNTIME");
+        bool expectLod = liveLod == "active";
+        if (liveLod != null)
+        {
+            // Startup cache materials can have a different shader. Verify the
+            // live selection, then restore base materials for the queue test.
+            var startup = terrain!.Cache;
+            if (startup == null || !startup.Ready || !startup.VerifyLods(main,expectLod,expectLod))
+            {
+                Finish(false,"Invalid startup terrain cache or geometry");
+                yield break;
+            }
+            if (expectLod)
+            {
+                var geometry = ModConfiguration.Instance.DistantTerrainLod;
+                geometry.Value = false;
+                yield return end;
+                yield return end;
+                if (!startup.VerifyLods(main,true,false))
+                {
+                    Finish(false,"Failed to disable distant terrain geometry");
+                    yield break;
+                }
+                geometry.Value = true;
+                yield return end;
+                yield return end;
+                if (!startup.VerifyLods(main,true,true))
+                {
+                    Finish(false,"Failed to re-enable distant terrain geometry");
+                    yield break;
+                }
+            }
+            ModConfiguration.Instance.CacheTerrain.Value = false;
+            yield return end;
+            yield return end;
+            if (terrain.Cache != null || !CheckTileQueues(true))
+            {
+                Finish(false,"Terrain cache startup rollback failed");
+                yield break;
+            }
+        }
         if (shading && queueTest != null)
         {
             if (!privateOrder || !CheckTileQueues(true)) throw new InvalidOperationException("Expected late terrain");
@@ -426,34 +481,89 @@ internal sealed partial class HudRenderTest
             yield return end;
             if (!bake.Valid(useBake)) throw new InvalidOperationException("Missing terrain bake before timing");
         }
+        if (liveLod != null && (cache == null || !cache.VerifyLods(main, expectLod, expectLod)))
+        {
+            Finish(false,"Terrain LOD startup failed");
+            yield break;
+        }
+        var lodMode = Environment.GetEnvironmentVariable("NOVR_DISTANT_LOD");
+        bool tracking = lodMode == "tracking";
+        var lodStart = tracking ? main.transform.GlobalPosition().AsVector3() : Vector3.zero;
+        bool lodFlight = tracking || lodMode is "active" or "control";
+        if (lodFlight)
+        {
+            if (!liveCoverage || cache == null || !moving) throw new InvalidOperationException("Expected combined flight");
+            File.WriteAllText(Path.Combine(_output,"lod.txt"),TerrainLodTrial.Prepare(main));
+            if (tracking) TerrainLodTrial.StartTracking(cache,main);
+            else TerrainLodTrial.Apply(lodMode=="active");
+            yield return new WaitForSecondsRealtime(1);
+            yield return end;
+            if (!(tracking ? TerrainLodTrial.CheckTracking(main) : TerrainLodTrial.Check(main,lodMode=="active"))) throw new InvalidOperationException("LOD start");
+        }
+        bool hiddenTrial = Environment.GetEnvironmentVariable("NOVR_HIDDEN_AREA") == "paired";
+        using var hidden = hiddenTrial ? new HiddenAreaTrial() : null;
+        if (hidden != null)
+            for (int i=0;i<6;i++) yield return end;
         var matchRoute = Environment.GetEnvironmentVariable("NOVR_MATCH_ROUTE") == "1";
+        bool matchLevel = matchRoute && sustained && moving &&
+            Environment.GetEnvironmentVariable("NOVR_SIMULATED_LOOK_DOWN") == "0";
+        using var canvasProbe = Environment.GetEnvironmentVariable("NOVR_CPU_CANVAS") == "1" ? new CanvasSurvey() : null;
+        using var loop = Environment.GetEnvironmentVariable("NOVR_CPU_LOOP") == "1" ? new PlayerLoopSurvey() : null;
+        // Warm instrumentation before fixing either the aircraft position or
+        // the head sweep. Eight live frames can move the aircraft over 10 m.
+        if (loop != null)
+            for (int i=0;i<8;i++) yield return end;
         TerrainDepth.SkipCullingForTest = Environment.GetEnvironmentVariable("NOVR_TEST_ALL_PRIMES") == "1";
         if (matchRoute)
         {
-            if (!InlandBenchmark || ground || lookingDown || seaMode != null ||
+            if (!InlandBenchmark || ground || seaMode != null ||
+                lookingDown && (!sustained || Environment.GetEnvironmentVariable("NOVR_INLAND_CLOSE") != "1") ||
                 Environment.GetEnvironmentVariable("NOVR_PERF_WATER") == "1")
                 throw new InvalidOperationException("Matched route requires an Inverno land air start");
             yield return AlignRoute(aircraft);
         }
-        if (lookingDown)
+        if (lookingDown || matchLevel)
         {
-            // End two complete sweeps with the horizon in view for the
-            // existing cloud opacity check. Align the reference flight too.
-            var deadline = Time.realtimeSinceStartupAsDouble + 7;
-            while (probe.Forward.y > -.7f && Time.realtimeSinceStartupAsDouble < deadline) yield return end;
-            while (probe.Forward.y < -.58f && Time.realtimeSinceStartupAsDouble < deadline) yield return end;
-            if (Time.realtimeSinceStartupAsDouble >= deadline)
+            // Simulated tracking uses wall time. Hold physics at the route
+            // checkpoint until the same half of the six-second sweep arrives.
+            var scale = Time.timeScale;
+            var deadline = Time.realtimeSinceStartupAsDouble + (matchRoute ? 10 : 7);
+            // Carrier spawns can face opposite directions. Select the same
+            // side of the sweep relative to the aircraft on either heading.
+            var heading = Vector3.ProjectOnPlane(aircraft.cockpit.rb.transform.forward, Vector3.up).normalized;
+            var left = Vector3.Cross(heading, Vector3.up);
+            try
+            {
+                if (matchRoute) Time.timeScale = 0;
+                if (matchLevel)
+                {
+                    // Cross the nose from right to left, once per six-second cycle.
+                    while (Vector3.Dot(probe.Forward, left) > -.25f &&
+                           Time.realtimeSinceStartupAsDouble < deadline) yield return end;
+                    while (Vector3.Dot(probe.Forward, left) < 0 &&
+                           Time.realtimeSinceStartupAsDouble < deadline) yield return end;
+                }
+                else do
+                {
+                    while (probe.Forward.y > -.7f && Time.realtimeSinceStartupAsDouble < deadline) yield return end;
+                    while (probe.Forward.y < -.58f && Time.realtimeSinceStartupAsDouble < deadline) yield return end;
+                }
+                // Both rising crossings look left. Only one looks forward.
+                while (matchRoute && (Vector3.Dot(probe.Forward, left) < .65f ||
+                       Vector3.Dot(probe.Forward, heading) < .1f) &&
+                       Time.realtimeSinceStartupAsDouble < deadline);
+            }
+            finally
+            {
+                if (matchRoute) Time.timeScale = scale;
+            }
+            if (Time.realtimeSinceStartupAsDouble >= deadline ||
+                matchRoute && Math.Abs(Time.fixedTimeAsDouble - _airStartTime - 15) > .1)
             {
                 RenderPipelineManager.beginCameraRendering -= Observe;
-                Finish(false, $"Missing downward motion, elevation range did not cross -44 to -35 degrees, forward {probe.Forward}");
+                Finish(false, $"Missed simulated sweep checkpoint, level={matchLevel}, forward {probe.Forward}");
                 yield break;
             }
-        }
-        using var canvasProbe = Environment.GetEnvironmentVariable("NOVR_CPU_CANVAS") == "1" ? new CanvasSurvey() : null;
-        using var loop = Environment.GetEnvironmentVariable("NOVR_CPU_LOOP") == "1" ? new PlayerLoopSurvey() : null;
-        if (loop != null)
-        {
-            for (int i=0;i<8;i++) yield return end;
         }
         using var submission = Environment.GetEnvironmentVariable("NOVR_TEST_SUBMISSION") == "1"
             ? new TerrainSubmissionSurvey(cache ?? throw new InvalidOperationException("Missing cache")) : null;
@@ -463,19 +573,70 @@ internal sealed partial class HudRenderTest
         float midpointError = 0;
         int initialShared = CloudReconstruction.SharedViews;
         int initialCommands = CloudReconstruction.Commands;
-        using var worldCosts = Environment.GetEnvironmentVariable("NOVR_WORLD_COSTS") is "1" or "solar" or "depth"
+        using var worldCosts = Environment.GetEnvironmentVariable("NOVR_WORLD_COSTS") is "1" or "solar" or "depth" or "combined"
             ? new WorldCosts(_output) : null;
         int terrainDepthStart = TerrainDepth.Views;
         int depthCandidates = TerrainDepth.Candidates, depthSubmitted = TerrainDepth.Submitted;
         bool packTrial = Environment.GetEnvironmentVariable("NOVR_TERRAIN_PACK") == "paired";
         bool mixPacking = packTrial && moving;
+        bool nearTrial = Environment.GetEnvironmentVariable("NOVR_NEAR_MATERIAL") == "paired";
+        if (nearTrial && (cache == null || cacheMode != "active" || !moving || timers == null ||
+                          ModConfiguration.Instance.PrimeTerrain.Value || packTrial || horizontal != null ||
+                          submission != null || Environment.GetEnvironmentVariable("NOVR_INLAND_CLOSE") != "1"))
+            throw new InvalidOperationException("Near material trial needs isolated moving close terrain, active cache, timers and no priming");
+        var filterMode = Environment.GetEnvironmentVariable("NOVR_DETAIL_FILTER");
+        if (filterMode != null && (cacheMode != "active" || cache == null || !moving || timers == null ||
+                                   packTrial || nearTrial || horizontal != null || submission != null || worldCosts != null))
+            throw new InvalidOperationException("Detail filtering needs moving cached terrain with isolated pass timers");
+        using var filter = filterMode == null ? null : new TerrainFilterSurvey(cache!.SurveySources(),filterMode);
+        bool normalTrial = Environment.GetEnvironmentVariable("NOVR_NORMAL_TRIAL") == "paired";
+        if (normalTrial && (cacheMode != "active" || cache == null || !moving || timers == null ||
+                            packTrial || nearTrial || filter != null || horizontal != null || submission != null ||
+                            worldCosts != null || traceGpu || lowInland != "bounds"))
+            throw new InvalidOperationException("Normal trial requires isolated cached low flight with timers");
+        var normalSetting = ModConfiguration.Instance.SimplifyTerrainNormals;
+        var normalEnabled = Environment.GetEnvironmentVariable("NOVR_TERRAIN_NORMALS") == "1";
+        if (normalSetting.Value != normalEnabled || normalEnabled && (normalTrial || cacheMode != "active"))
+            throw new InvalidOperationException("Unexpected terrain normal setting");
         if (packTrial && (!TerrainPackTrial.Valid(false) || (moving && timers == null)))
             throw new InvalidOperationException("Missing terrain packing control or GPU timers");
+        bool coverageTrial = Environment.GetEnvironmentVariable("NOVR_COCKPIT_COVERAGE") == "paired";
+        if (coverageTrial && (!moving || !xr || timers == null || occlude || !normalEnabled ||
+            lowInland != "bounds" || traceGpu || filter != null || packTrial || nearTrial ||
+            horizontal != null || submission != null || worldCosts != null || Environment.GetEnvironmentVariable("NOVR_PERF_SURVEY") != null))
+            throw new InvalidOperationException("Coverage trial requires isolated moving low terrain with simplified normals");
+        bool bumpTrial = Environment.GetEnvironmentVariable("NOVR_NEAR_MATERIAL") == "bump";
+        bool rangeTrial = Environment.GetEnvironmentVariable("NOVR_NEAR_MATERIAL") == "range";
+        bool forwardTrial = rangeTrial || bumpTrial || Environment.GetEnvironmentVariable("NOVR_NEAR_MATERIAL") == "forward";
+        bool CheckMaterial(bool cheap, bool apply) => rangeTrial
+            ? cache!.SurveyRange(main,cheap,apply) : bumpTrial
+            ? cache!.SurveyBump(cheap,apply) : cache!.SurveyForward(cheap,apply);
+        if (forwardTrial && (!liveCoverage || !normalEnabled || !ModConfiguration.Instance.PrimeTerrain.Value ||
+            lowInland != "bounds" || traceGpu || filter != null || packTrial || horizontal != null ||
+            submission != null || worldCosts != null || timers == null || cache == null || !CheckMaterial(false,false)))
+            throw new InvalidOperationException("Forward trial requires active cockpit coverage, terrain priming and split materials");
+        if (hiddenTrial && (!liveCoverage || !normalEnabled || !ModConfiguration.Instance.PrimeTerrain.Value ||
+            lowInland != "bounds" || traceGpu || filter != null || packTrial || horizontal != null ||
+            submission != null || worldCosts != null || timers == null || nearTrial || forwardTrial))
+            throw new InvalidOperationException("Hidden trial requires isolated combined cockpit and terrain");
+        if (sustained)
+        {
+            // The cleanup checks turn some optimizations off before exit.
+            using var snapshot = File.CreateText(Path.Combine(_output,"performance-settings.txt"));
+            snapshot.WriteLine("[Performance]");
+            foreach (var pair in ModConfiguration.Instance.Config)
+                if (pair.Key.Section == "Performance")
+                    snapshot.WriteLine($"{pair.Key.Key} = {pair.Value.GetSerializedValue()}");
+        }
+        using var ambientDepth = Environment.GetEnvironmentVariable("NOVR_AO_DEPTH") == "1" && matchRoute && lookingDown
+            ? new AmbientDepth(_output,width,height) : null;
+        hidden?.Bind(main);
+        int trialViews = CockpitCoveragePass.Instance.Views;
         timers?.Arm();
         canvasProbe?.Start();
-        if (xr) File.WriteAllText(Path.Combine(_output, "measurement-start.txt"), "live cockpit");
+        File.WriteAllText(Path.Combine(_output, "measurement-start.txt"), "live cockpit");
         var shared = VrUi.HudLayerRendering.SplitCullHits;
-        var coverageStart = coverage?.Views ?? 0;
+        var coverageStart = CockpitCoveragePass.Instance.Views;
         var maskedStart = VrCamera.CockpitOcclusionPatch.Views;
         var depthStart = VrCamera.CockpitPostProcessingPatch.DepthOverrides;
         var merges = VrCamera.CockpitPostProcessingPatch.MergedStacks;
@@ -490,16 +651,32 @@ internal sealed partial class HudRenderTest
         int checkedStart = VrCamera.ClearAirOcclusionPatch.CheckedViews;
         int skippedStart = VrCamera.ClearAirOcclusionPatch.SkippedViews;
         probe.VerifyBounds = lowInland == "bounds";
+        ClearAirOcclusionPatch.ProbeCorners = margins == null ? null : new Vector3[8];
         var previous = start;
         loop?.Boundary();
         var count = 0;
-        while (previous - start < 12 && count < intervals.Length)
+        // Allow the external GPU trace to finish before Unity tears down Vulkan.
+        double duration = traceGpu ? 30 : sustained ? 60 : 12;
+        while (previous - start < duration && count < intervals.Length)
         {
 #if NOVR_PITCH_TRIAL
             canvasProbe?.Select(count);
 #endif
+            ambientDepth?.Arm(previous-start);
+            timers?.SelectWindow(previous-start);
             submission?.Select(count);
             // Switch halfway between timestamped frames to exclude the swap.
+            if (count % 20 == 5)
+            {
+                if (hidden != null) hidden.Enabled = count % 40 == 5;
+                if (coverageTrial) ModConfiguration.Instance.CockpitCoverage.Value = count % 40 == 5;
+                if (forwardTrial && !CheckMaterial(count % 40 == 5,true))
+                    throw new InvalidOperationException("Forward switch failed");
+                filter?.Select(count % 40 == 5);
+                if (normalTrial) normalSetting.Value = count % 40 == 5;
+            }
+            if (nearTrial && count % 20 == 5)
+                cache!.PreviewFarForSurvey(count % 40 == 5);
             if (mixPacking && count % 20 == 5)
                 TerrainPackTrial.Select(count % 40 == 5);
             if (horizontal != null)
@@ -512,13 +689,31 @@ internal sealed partial class HudRenderTest
             var now = Time.realtimeSinceStartupAsDouble;
             loop?.Boundary();
             intervals[count++] = (now - previous) * 1000;
+            ambientDepth?.Save(now-start);
+            if ((count-1)%10 == 0) filter?.Verify((count-1)/10%4 is 1 or 2);
+            if (forwardTrial && (count-1)%10 == 0 &&
+                (!cache!.Depth.BothEyes || ClearAirOcclusionPatch.SkippingThisFrame ||
+                 !CheckMaterial((count-1)/10%4 is 1 or 2,false)))
+                _surveyFailure = "Unexpected terrain forward sequence";
+            if (normalTrial && (count-1)%10 == 0 && !cache!.VerifyNormals((count-1)/10%4 is 1 or 2))
+                _surveyFailure = "Lost terrain normal sequence";
             if (mixPacking && (count-1)%10 == 0 && !TerrainPackTrial.Valid((count-1)/10%4 is 1 or 2))
                 _surveyFailure = "Lost packed terrain sequence";
+            if (nearTrial && (count-1)%10 == 0 && !cache!.VerifySurveyMaterials((count-1)/10%4 is 1 or 2))
+                _surveyFailure = "Lost near material sequence";
             if (descent != null)
                 descent[count-1] = (Time.frameCount,main.transform.GlobalPosition().AsVector3().y,
                     ClearAirOcclusionPatch.Clearance,ClearAirOcclusionPatch.SeaClearance,
                     ClearAirOcclusionPatch.Status,ClearAirOcclusionPatch.SkippingThisFrame);
-            var complete = profile.Record(intervals[count - 1]);
+            if (margins != null && (count-1)%10 == 0 && ClearAirOcclusionPatch.Status == "nearby")
+                margins.Add((Time.frameCount, ClearAirOcclusionPatch.ProbeBox(main,75),
+                    ClearAirOcclusionPatch.ProbeBox(main,37.5f), ClearAirOcclusionPatch.ProbeBox(main,0),
+                    ClearAirOcclusionPatch.ProbeBox(main,75,1 << 6), ClearAirOcclusionPatch.ProbeBox(main,75,~(1 << 6)),
+                    ClearAirOcclusionPatch.ProbeCornerPadding(main)));
+            if (routeSamples != null)
+                routeSamples[count-1] = (Time.frameCount, main.transform.GlobalPosition().AsVector3(), probe.Forward);
+            profile.Record(intervals[count - 1]);
+            if (tracking) TerrainLodTrial.Observe(probe.LeftVP,probe.RightVP);
             worldCosts?.Advance(probe.Forward);
             if (shading) materials!.Advance();
             if (bake != null && count % 10 == 0) bake.UpdateDistance(main.transform.position, useBake);
@@ -550,6 +745,17 @@ internal sealed partial class HudRenderTest
                 Finish(false, "Cloud mask did not match the requested mode in both eyes");
                 yield break;
             }
+            if (hidden != null && (!hidden.Valid || hidden.Enabled != ((count-1+15)%40 >= 20) ||
+                ClearAirOcclusionPatch.SkippingThisFrame))
+                _surveyFailure = $"Hidden coverage failed at {count}";
+            if (coverageTrial)
+            {
+                bool expected = (count-1+15)%40 >= 20;
+                if (expected) trialViews += 2;
+                if (CockpitCoveragePass.Instance.Valid != expected || CockpitCoveragePass.Instance.Views != trialViews ||
+                    ClearAirOcclusionPatch.SkippingThisFrame)
+                    _surveyFailure = $"Unexpected cockpit coverage or depth mode at {count}";
+            }
             if (coverage?.Valid == false)
             {
                 RenderPipelineManager.beginCameraRendering -= Observe;
@@ -564,8 +770,10 @@ internal sealed partial class HudRenderTest
             }
             if (expectMono)
                 midpointError = Mathf.Max(midpointError, Vector3.Distance(MonoCloudTrial.LastOrigin, (probe.LeftEye + probe.RightEye) * .5f));
+            bool stockCloudPair = runtimeClouds && CloudResolutionTrial.StockPair;
+            if (stockCloudPair) stockCloudPairs++;
             if (cloudMode != null && (CloudReconstruction.Runtime != runtimeClouds ||
-                CloudReconstruction.Enabled != runtimeClouds || CloudReconstruction.RenderedPair != runtimeClouds))
+                CloudReconstruction.Enabled != runtimeClouds || CloudReconstruction.RenderedPair != (runtimeClouds && !stockCloudPair)))
             {
                 RenderPipelineManager.beginCameraRendering -= Observe;
                 Finish(false, $"Unexpected cloud state {cloudMode} starts={CloudController.Starts} {CloudReconstruction.Failure}");
@@ -583,7 +791,6 @@ internal sealed partial class HudRenderTest
                 Finish(false, $"Unexpected live cloud inputs: {_cloudViewport}, {_cloudEyes} eyes, {_actualSpacing}m, {cloudTrial.Sun}");
                 yield break;
             }
-            if (complete) break;
         }
         if (cpuProbe || loop != null)
         {
@@ -591,6 +798,10 @@ internal sealed partial class HudRenderTest
             File.WriteAllText(Path.Combine(_output,"measurement-end.txt"), FormattableString.Invariant(
                 $"frames={count} fixedElapsed={fixedElapsed:F6} firstStep={fixedStep:F7} lastStep={Time.fixedDeltaTime:F7} timeScale={Time.timeScale} simulation={Physics.simulationMode} graphics={SystemInfo.renderingThreadingMode}"));
         }
+        // Fence the pending stereo graph before serializing the loop trace.
+        // Otherwise the last query can include hundreds of ms of CSV output.
+        if (timers != null && !timers.Save(_output)) _surveyFailure="Incomplete GPU pass timestamps";
+        if (coverageTrial) ModConfiguration.Instance.CockpitCoverage.Value = false;
         CloudReconstruction.SuppressHorizontalTrial = false;
         if (matchRoute) RecordRoute(aircraft, "end");
         submission?.Save(_output,count);
@@ -598,7 +809,16 @@ internal sealed partial class HudRenderTest
         worldCosts?.Dispose();
         loop?.Save(_output);
         canvasProbe?.Save(_output);
-        if (timers != null && !timers.Save(_output)) _surveyFailure="Incomplete GPU pass timestamps";
+        if (routeSamples != null)
+        {
+            using var routeLog = File.CreateText(Path.Combine(_output,"flight-poses.csv"));
+            routeLog.WriteLine("frame,x,y,z,dx,dy,dz");
+            for (int i=0; i<count; i++)
+            {
+                var (frame, p, d) = routeSamples[i];
+                routeLog.WriteLine(FormattableString.Invariant($"{frame},{p.x:F3},{p.y:F3},{p.z:F3},{d.x:F5},{d.y:F5},{d.z:F5}"));
+            }
+        }
         if (xr && Environment.GetEnvironmentVariable("NOVR_SURFACE_SURVEY") == "1")
             SurfaceSurvey.Save(_output, main, probe.LeftVP, probe.RightVP);
         var summary = profile.Report() + $", hour {level.timeOfDay:F2}, daylight {level.isDayLight}, conditions {level.conditions:F2}";
@@ -609,11 +829,45 @@ internal sealed partial class HudRenderTest
             if (!(moving && minElevation < -50 && maxElevation < -20 && maxElevation - minElevation > 16))
                 _surveyFailure = $"Downward sweep missing from XR views. {summary}";
         }
+        if (lodFlight)
+        {
+            if (!(tracking ? TerrainLodTrial.CheckTracking(main) : TerrainLodTrial.Check(main,lodMode=="active"))) _surveyFailure = "LOD end";
+            if (tracking)
+            {
+                if (!TerrainLodTrial.StopTracking(cache!,Vector3.Distance(lodStart,main.transform.GlobalPosition().AsVector3()),_output)) _surveyFailure = "No terrain LOD transitions on route";
+            }
+            else TerrainLodTrial.Apply(false);
+            if (!TerrainLodTrial.Check(main,false,restored:true)) _surveyFailure = "LOD restoration";
+            TerrainLodTrial.Clear();
+            summary += $", distant LOD {lodMode} restored";
+        }
+        if (hidden != null) summary += ", paired hidden coverage verified";
         if (runtimeTiles) summary += ", gameplay terrain active";
         if (solar != null) summary += $", solar {solarMode} tiles={solar.SolarSet!.Meshes.Count}";
         if (shading) materials!.Apply(false);
         if (cache != null)
         {
+            if (normalTrial) normalSetting.Value = false;
+            if (normalEnabled)
+            {
+                if (!cache.VerifyNormals(true)) _surveyFailure = "Missing terrain normals";
+                summary += ", simplified terrain normals";
+            }
+            if (filter != null)
+            {
+                filter.Select(false);
+                summary += $", restored terrain filter {filterMode} textures={filter.Count}";
+            }
+            if (forwardTrial)
+            {
+                if (!CheckMaterial(false,true)) _surveyFailure = "Terrain forward restoration failed";
+                summary += rangeTrial ? ", terrain range trial verified" : bumpTrial ? ", terrain bump trial verified" : ", terrain forward trial verified, incomplete imagery";
+            }
+            if (nearTrial)
+            {
+                cache.PreviewFarForSurvey(false);
+                summary += ", near material trial verified, incomplete imagery";
+            }
             int primes = TerrainDepth.Views - terrainDepthStart;
             if (primes != (ModConfiguration.Instance.PrimeTerrain.Value ? 2*count : 0))
                 _surveyFailure = $"Unexpected terrain depth views {primes}/{count*2}";
@@ -629,8 +883,20 @@ internal sealed partial class HudRenderTest
             summary += $", cached terrain {cacheMode} far={cache.FarCount} switches={cache.Switches}";
             if (terrain!.Cache != cache || !cache.Ready || (cache.FarCount > 0) != (cacheMode == "active"))
                 _surveyFailure = "Lost live terrain cache";
+            if (liveLod != null)
+            {
+                summary += $", terrain LOD {liveLod} reduced={cache.ReducedTiles} switches={cache.LodSwitches} minimum={TerrainLod.Minimum} error={TerrainLod.ErrorLimit}";
+                if (!cache.VerifyLods(main, expectLod, expectLod)) _surveyFailure = "Terrain LOD end failed";
+            }
             // Keep all subsystem counters on the same final measured frame.
             if (terrain.Cache == cache) cache.Tick(null,false);
+            if (liveLod != null && !cache.VerifyLods(main, expectLod, false))
+                _surveyFailure = "Terrain LOD restoration failed";
+            if (normalTrial || normalEnabled)
+            {
+                if (!cache.VerifyNormals(false) || cache.FarCount != 0) _surveyFailure = "Normal restoration failed";
+                summary += ", restored terrain normals";
+            }
             ModConfiguration.Instance.CacheTerrain.Value = false;
             terrain.PreviewOriginal = false;
         }
@@ -663,6 +929,7 @@ internal sealed partial class HudRenderTest
                 summary += $", verified bounds {probe.BoundedViews}/{skips}";
                 if (probe.BoundedViews != skips) _surveyFailure = $"XR view outside clearance. {summary}";
                 probe.VerifyBounds = false;
+                ClearAirOcclusionPatch.ProbeCorners = null;
             }
             summary += $", clear air {skips}/{checks} ({VrCamera.ClearAirOcclusionPatch.Status}, radius {VrCamera.ClearAirOcclusionPatch.Clearance:F1}m)";
             int copies = VrCamera.ClearAirOcclusionPatch.CopyRequests - copyStart;
@@ -681,6 +948,13 @@ internal sealed partial class HudRenderTest
                     log.WriteLine(FormattableString.Invariant($"{d.frame},{d.height:F3},{d.radial:F3},{d.vertical:F3},{d.status},{(d.skip ? 1 : 0)}"));
                 }
                 var route = lowInland == null ? $"sea {seaMode}" : $"inland {lowInland}";
+                if (margins != null)
+                {
+                    using var boxes = File.CreateText(Path.Combine(_output,"ao-margins.csv"));
+                    boxes.WriteLine("frame,full,half,zero,layer6,other,corners");
+                    foreach (var m in margins)
+                        boxes.WriteLine($"{m.frame},{m.full},{m.half},{m.zero},{m.surface},{m.other},{m.corners}");
+                }
                 summary += $", {route} {descent[0].height:F0} to {descent[count-1].height:F0} m";
             }
             if (checks != count*2 || skips != expectedSkips)
@@ -699,6 +973,13 @@ internal sealed partial class HudRenderTest
                        $"empty decal views {VrCamera.EmptyDecalPatch.Empty - empty}, cropped cloud views {VrCamera.CloudViewportPatch.CroppedViews - cropped}, shared HUD views {VrUi.HudLayerRendering.SplitCullHits - shared}";
         int masks = VrCamera.CockpitOcclusionPatch.Views - maskedStart;
         if (xr) summary += $", masked views {masks}";
+        if (vortexBypass)
+        {
+            int views = CockpitCoveragePass.Instance.Views - coverageStart;
+            summary += $", Vortex coverage bypass views {views}";
+            if (views != 0 || CockpitCoveragePass.Enabled || !ModConfiguration.Instance.CockpitCoverage.Value)
+                _surveyFailure = "Vortex coverage bypass did not hold";
+        }
         if (coverage != null)
         {
             int covered = coverage.Views - coverageStart;
@@ -732,16 +1013,34 @@ internal sealed partial class HudRenderTest
             bool wide = Environment.GetEnvironmentVariable("NOVR_SIMULATED_WIDE_RIGHT") == "1";
             if (runtimeClouds)
             {
-                bool valid = CloudReconstruction.VerifyDispatches(out var opacity);
-                if (lookingDown) summary += $", final cloud opacity {opacity:F5}";
-                if (!valid || sharedViews != (wide ? expectedShared : count) ||
-                    commands != (CloudReconstruction.AlignedDepth ? 4*count : 2*count+sharedViews))
+                if (Environment.GetEnvironmentVariable("NOVR_TEST_SINGLE_SKY") is "0" or "1" &&
+                    CloudReconstruction.SingleSky != (Environment.GetEnvironmentVariable("NOVR_TEST_SINGLE_SKY") == "1"))
+                    _surveyFailure = "Unexpected full-grid cloud storage path";
+                summary += $", single sky={CloudReconstruction.SingleSky}";
+                if (Environment.GetEnvironmentVariable("NOVR_TEST_DEPTH_STORAGE") == "1")
+                {
+                    summary += $", verified depth resources={CloudReconstruction.StorageCount}";
+                    if (!CloudReconstruction.VerifyStorage || CloudReconstruction.StorageCount == 0)
+                        _surveyFailure = "Direct depth trial did not bind native views";
+                }
+                int reconstructed = count - stockCloudPairs;
+                summary += $", stock cloud pairs={stockCloudPairs}/{count}";
+                double opacity = -1;
+                bool valid = CloudResolutionTrial.StockPair ? CloudReconstruction.StockDispatchesValid :
+                    CloudReconstruction.VerifyDispatches(out opacity);
+                if (lookingDown && opacity >= 0) summary += $", final cloud opacity {opacity:F5}";
+                if (!valid || sharedViews != (wide ? expectedShared : reconstructed) ||
+                    commands != (CloudReconstruction.AlignedDepth ? 4*reconstructed : 2*reconstructed+sharedViews))
                     _surveyFailure = $"Runtime cloud dispatch mismatch shared={sharedViews}, commands={commands}, pairs={count}, opacity={opacity:F5}. {summary}";
             }
             summary += $", runtime clouds {cloudMode} starts={CloudController.Starts} stops={CloudController.Stops} shared={sharedViews} commands={commands} aligned={CloudReconstruction.AlignedDepth} fullGrid={CloudReconstruction.FullGrid}";
         }
         if (cloudMask != null) summary += $", cloud coverage {maskMode}";
         var surveyName = Environment.GetEnvironmentVariable("NOVR_PERF_SURVEY");
+        if (xr && _surveyFailure == null && surveyName == "stereopreview")
+            yield return CompareStereoPreview(main,probe,width,height);
+        if (xr && _surveyFailure == null && surveyName == "xrmesh")
+            yield return InspectXrMeshes(main,probe,width,height);
         if (_surveyFailure == null && cacheMode == "active" && Environment.GetEnvironmentVariable("NOVR_CACHE_RECOVERY") == "1")
             yield return CacheRecovery(terrain!,end);
         if (packTrial)
@@ -792,7 +1091,7 @@ internal sealed partial class HudRenderTest
                 Select(true);
             }
         }
-        if (xr && _surveyFailure == null && surveyName is "terraincache" or "terraindepth")
+        if (xr && _surveyFailure == null && surveyName is "terraincache" or "terraindepth" or "terrainnormals")
         {
             if (!InlandBenchmark || !privateOrder || !runtimeTiles || cacheMode != null)
                 throw new InvalidOperationException("Unexpected cache comparison");
@@ -805,7 +1104,12 @@ internal sealed partial class HudRenderTest
                 if (_surveyFailure == null)
                 {
                     var built = terrain.Cache!;
-                    if (surveyName == "terraindepth")
+                    if (surveyName == "terrainnormals")
+                    {
+                        if (moving || !clearAir || lowInland != "bounds") throw new InvalidOperationException("Expected fixed close terrain");
+                        yield return CompareNormalViews(main,probe,width,height,built);
+                    }
+                    else if (surveyName == "terraindepth")
                     {
                         yield return CompareViews(probe,width,height,surveyName,
                             active => ModConfiguration.Instance.PrimeTerrain.Value = active,
@@ -1071,6 +1375,10 @@ internal sealed partial class HudRenderTest
             }
             finally { VrUi.HudLayerRendering.ShareSplitCull = true; }
         }
+        else if (xr && Environment.GetEnvironmentVariable("NOVR_COLOR_TRIAL") == "ao")
+            yield return AmbientBlur(main, probe, width, height);
+        else if (xr && Environment.GetEnvironmentVariable("NOVR_COLOR_TRIAL") == "cockpit")
+            yield return CockpitColorTrial(main, probe, width, height);
         else if (xr && Environment.GetEnvironmentVariable("NOVR_COLOR_TRIAL") == "1")
             yield return ColorTrial(main, probe, width, height);
         else if (xr && Environment.GetEnvironmentVariable("NOVR_DECAL_TRIAL") == "1")
@@ -1142,7 +1450,7 @@ internal sealed partial class HudRenderTest
             Finish(false, _surveyFailure);
             yield break;
         }
-        Finish(count >= 100 && previous - start >= 11.99,
+        Finish(count >= 100 && previous - start >= duration - .01,
             $"{(xr ? "NOVR simulated OpenXR" : stereo == null ? "Stock mono" : "Stock synthetic pair")} {aircraft.name}, {target}, {SystemInfo.graphicsDeviceType}, {SystemInfo.graphicsDeviceName}, " +
             $"{SystemInfo.processorType}, quality {QualitySettings.GetQualityLevel()}, " +
             $"{previous - start:F2}s, {summary}" + (scenery ? ", scenery tiles active and restored" : ""));

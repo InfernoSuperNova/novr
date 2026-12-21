@@ -119,23 +119,25 @@ internal sealed class CloudController : MonoBehaviour
         Stops++;
     }
 
-    // The full-grid path copies just the active 540-square cloud region.
+    // Copy just the active quarter-width cloud grid from a wider mirror allocation.
     // Keep a negative control for the matched 1440p mirror benchmark.
     private static readonly bool AllowPaddedMirror = Environment.GetEnvironmentVariable("NOVR_TEST_CLOUD_MIRROR") != "0";
 
+    internal static bool SupportsPaddedGrid(int eyeSize) => eyeSize is 2160 or 2480;
+
     internal static bool AcceptsAllocation(int width, int height, bool fullGrid) =>
         RTHandles.maxHeight == height && (RTHandles.maxWidth == width ||
-            AllowPaddedMirror && fullGrid && width == 2160 && height == 2160 && RTHandles.maxWidth == 2560);
+            AllowPaddedMirror && fullGrid && width == height && SupportsPaddedGrid(width) && RTHandles.maxWidth == 2560);
 
     internal static bool Accepts(UniversalCameraData view)
     {
         var d = view.cameraTargetDescriptor;
-        // The 2480-square Steam Link layout is validated on the full High grid only.
-        bool supported = d.width is 2160 or 3036 ||
-            (d.width == 2480 && ModConfiguration.Instance?.SparseCloudSamples.Value == false);
+        // Keep sparse reconstruction restricted to the original two sizes.
+        bool fullGrid = ModConfiguration.Instance?.SparseCloudSamples.Value == false;
+        bool supported = d.width is 2160 or 3036 || fullGrid && SupportsPaddedGrid(d.width);
         return d.width == d.height && supported &&
             d.dimension == TextureDimension.Tex2D && d.volumeDepth == 1 &&
-            AcceptsAllocation(d.width, d.height, ModConfiguration.Instance?.SparseCloudSamples.Value == false) &&
+            AcceptsAllocation(d.width, d.height, fullGrid) &&
             view.xr.multipassId is 0 or 1 && view.camera.rect == new Rect(0,0,1,1) &&
             ScalableBufferManager.widthScaleFactor == 1f && ScalableBufferManager.heightScaleFactor == 1f;
     }

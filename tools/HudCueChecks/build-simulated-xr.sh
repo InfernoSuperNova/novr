@@ -2,6 +2,7 @@
 # Build a process-local Monado runtime. No installation or changes to active_runtime.json.
 set -euo pipefail
 source_repo=${1:?Pass a local Monado Git repository}
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 revision=81e02d336aa70578f3479dc5ecf2d567d5157a31
 work=$(mktemp -d "${TMPDIR:-/tmp}/novr-monado.XXXXXXXX")
 echo "Building Monado in $work" >&2
@@ -41,7 +42,9 @@ sed -i '/#include <stdio.h>/a #include <stdlib.h>\n#include <string.h>
             const char *ground = getenv("NOVR_SIMULATED_LOOK_DOWN");\
             const bool down = ground && strcmp(ground, "1") == 0;\
             math_quat_from_angle_vector((down ? M_PI / 2 : 0) + 0.6981317 * sin(phase), &up, &yaw);\
-            math_quat_from_angle_vector((down ? -M_PI / 4 : 0) + 0.2094395 * sin(phase * 2), &right, &pitch);\
+            const char *sky = getenv("NOVR_SIMULATED_SKY_SWEEP");\
+            const bool crossing = !down && sky && strcmp(sky, "1") == 0;\
+            math_quat_from_angle_vector(crossing ? 0.8726646 * sin(phase) : (down ? -M_PI / 4 : 0) + 0.2094395 * sin(phase * 2), &right, &pitch);\
             math_quat_rotate(&yaw, &pitch, &sweep.orientation);\
             sweep.position.x = 0.05 * sin(phase);\
             math_pose_transform(&hmd->center, &sweep, &hmd->pose);\
@@ -73,6 +76,9 @@ sed -i -e '/#include "util\/u_misc.h"/a #include "util/u_metrics.h"' \
 sed -i '/^[[:space:]]*comp_main$/d' src/xrt/targets/openxr/CMakeLists.txt
 mapfile -t flags < <(grep -oE 'option(_with_deps)?\(XRT_BUILD_DRIVER_[A-Z_0-9]+' CMakeLists.txt |
     cut -d '(' -f2 | grep -v SIMULATED | sed 's/^/-D/;s/$/=OFF/')
+if [[ ${NOVR_TRACE_COMPOSITOR:-0} == 1 ]]; then
+    python3 "$script_dir/trace-compositor.py"
+fi
 cmake -GNinja -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/install" \
     -DXRT_HAVE_SYSTEM_CJSON=OFF -DXRT_HAVE_OPENCV=OFF -DXRT_FEATURE_SERVICE=OFF \
     -DXRT_MODULE_COMPOSITOR_MAIN=OFF -DXRT_MODULE_COMPOSITOR_NULL=ON \

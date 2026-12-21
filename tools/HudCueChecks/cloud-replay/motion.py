@@ -11,7 +11,7 @@ def grid_size(root):
     size = settings.get('NOVR_EXPECT_EYE_SIZE', 'default')
     if size == 'default':
         size = settings.get('NOVR_SIMULATED_EYE_SIZE', '3036')
-    if size in ('2160', '2480'):
+    if size in ('1920', '2160', '2480'):
         if 'NOVR_CLOUD_FULL_GRID=1' not in policy or f'URP {size}x{size}' not in (root/'result.txt').read_text():
             raise ValueError(f'Expected full High at {size} square')
         return int(size) // 4
@@ -144,18 +144,42 @@ def coverage(root):
         return horizontal_coverage(poses, depth, stock, runtime)
     if 'NOVR_TEST_CLOUD_MIRROR=1' in policy:
         result = (root/'result.txt').read_text()
-        if ('URP 2160x2160, RT max 2560x2160' not in result or 'fullGrid=True' not in result or
+        size = 4 * grid_size(root)
+        direct = 'NOVR_TEST_DEPTH_STORAGE=1' in policy
+        if direct and (size != 3036 or 'verified depth resources=' not in result):
+            raise ValueError('Expected verified direct depth at 3036 square')
+        allocation = size if direct else 2560
+        if ((not direct and size not in (1920, 2160, 2480)) or f'URP {size}x{size}, RT max {allocation}x{size}' not in result or
+                'fullGrid=True' not in result or
                 (root/'history-depth.txt').read_text() != 'gpu-load' or
                 not np.allclose(poses['vp'][:,0,:,:3],poses['vp'][:,1,:,:3],atol=1e-5,rtol=0)):
-            raise ValueError('Expected the padded stereo fixture with matching projections and shader depth')
+            raise ValueError('Expected matching stereo projections, allocation and shader depth')
+        if (not np.isfinite(depth).all() or depth.min() < 0 or depth.max() > 1 or
+                not (depth > 0).any(axis=(-2,-1)).all()):
+            raise ValueError('Expected valid depth and foreground geometry in each eye')
         shared = (depth[:,0] == 0) & (depth[:,1] == 0)
+        if not shared.any(axis=(-2,-1)).all():
+            raise ValueError('Expected shared sky in each frame')
+        exclusive = np.count_nonzero((depth[:,0] == 0) != (depth[:,1] == 0))
+        print(f'One-eye-only sky samples {exclusive}' +
+              (' (asymmetric occlusion untested)' if not exclusive else ''))
+        sufficient = True
+        for eye in (0,1):
+            only = (depth[:,eye] == 0) & (depth[:,1-eye] > 0)
+            dense = only & (stock[:,eye,...,3] > .2)
+            altered = dense & (runtime[:,eye] != stock[:,eye]).any(axis=-1)
+            print(f'eye={eye} exclusive dense changes {altered.sum()}/{dense.sum()}')
+            # Use the same minimum sample count as the unpadded path.
+            # A shared skyline alone cannot exercise the fallback.
+            sufficient &= dense.sum() >= 1000 and not altered.any()
         changed = (runtime[:,1] != stock[:,1]).any(axis=-1)
         wrong = (runtime[:,1] != stock[:,0]).any(axis=-1)
         missing = (stock[:,1,...,3] > .2) & (runtime[:,1,...,3] < .01)
-        print(f'Padded mirror shared changes {(changed & shared).sum()}, '
+        label = 'Verified depth' if direct else 'Padded mirror'
+        print(f'{label} shared changes {(changed & shared).sum()}, '
               f'protected changes {(changed & ~shared).sum()}, wrong source {(wrong & shared).sum()}, '
               f'dense losses {missing.sum()}')
-        return (np.array_equal(runtime[:,0], stock[:,0]) and (changed & shared).sum() >= 1000
+        return (sufficient and np.array_equal(runtime[:,0], stock[:,0]) and (changed & shared).sum() >= 1000
                 and not (changed & ~shared).any() and not (wrong & shared).any() and not missing.any())
     passed = True
     for eye in range(2):

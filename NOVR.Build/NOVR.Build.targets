@@ -8,6 +8,13 @@
   </Target>
 
   <Target Name="StageGameLayout" AfterTargets="Build" Condition="'$(GameDeployPath)' != '' And '$(SkipGameLayoutStaging)' != 'true'">
+    <!-- Several XR projects restage the same plugin directory. Keep optional
+         native files out of TargetDir so later standard builds stay clean. -->
+    <ItemGroup Condition="'$(GameDeployPath)' == '$(NuclearOptionPluginDeployPath)'">
+      <PerformanceFiles Include="$(NovrCloudDir)/CloudReplay.dll" Condition="'$(NovrCloudDir)' != ''" />
+      <PerformanceFiles Include="$(NovrTerrainDir)/TerrainLod.dll;$(NovrTerrainDir)/meshoptimizer-LICENSE.md" Condition="'$(NovrTerrainDir)' != ''" />
+    </ItemGroup>
+    <Error Condition="'%(PerformanceFiles.Identity)' != '' And !Exists('%(PerformanceFiles.Identity)')" Text="Missing NOVR performance file %(PerformanceFiles.Identity)" />
     <ItemGroup>
       <GameLayoutDeployFiles Include="$(TargetDir)**/*" Exclude="$(TargetDir)Unity.XR.*.dll" />
     </ItemGroup>
@@ -18,9 +25,10 @@
       SourceFiles="@(GameLayoutDeployFiles)"
       DestinationFiles="@(GameLayoutDeployFiles->'$(GameLayoutOutputDir)/$(GameDeployPath)/%(RecursiveDir)%(Filename)%(Extension)')"
       SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(PerformanceFiles)" DestinationFolder="$(GameLayoutOutputDir)/$(GameDeployPath)" />
   </Target>
 
-  <Target Name="DeployToGame" AfterTargets="StageGameLayout" Condition="'$(GameDeployPath)' != '' And '$(NuclearOptionGameDirResolved)' != 'NUCLEAR_OPTION_NOT_FOUND'">
+  <Target Name="DeployToGame" AfterTargets="StageGameLayout" Condition="'$(SkipGameDeploy)' != 'true' And '$(GameDeployPath)' != '' And '$(NuclearOptionGameDirResolved)' != 'NUCLEAR_OPTION_NOT_FOUND'">
     <ItemGroup>
       <GameDeployFiles Include="$(GameLayoutOutputDir)/$(GameDeployPath)/**/*" />
     </ItemGroup>

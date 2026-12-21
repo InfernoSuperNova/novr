@@ -24,6 +24,7 @@ internal sealed class TerrainTileController : MonoBehaviour
     internal readonly SceneryTiles Scenery = new();
     internal readonly SceneryTiles Solar = new(solar:true);
     private bool _inland;
+    private bool _buildLods;
     private readonly List<Source> _sources = new();
     private LevelInfo? _level;
     private MapSettings? _map;
@@ -107,6 +108,9 @@ internal sealed class TerrainTileController : MonoBehaviour
                 if (!SystemInfo.supportsAsyncGPUReadback ||
                     SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) return;
                 FindSources();
+                var config = ModConfiguration.Instance;
+                _buildLods = _inland && config.DistantTerrainLod.Value && config.LateTerrain.Value &&
+                    config.CacheTerrain.Value && TerrainLod.Available();
                 if (_sources.Count != (_inland ? Inland.Length : Vertices.Length))
                 {
                     Restore();
@@ -133,7 +137,7 @@ internal sealed class TerrainTileController : MonoBehaviour
                 return;
             }
             var next = _sources[_completed];
-            _builder ??= next.Tiles.Build(next.Renderer, next.Mesh, _inland ? 6 : 12);
+            _builder ??= next.Tiles.Build(next.Renderer, next.Mesh, _inland ? 6 : 12, buildLods: _buildLods);
             if (_builder.MoveNext()) return;
             (_builder as IDisposable)?.Dispose();
             _builder = null;

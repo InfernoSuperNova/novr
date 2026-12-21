@@ -73,7 +73,7 @@ internal static class ClearAirOcclusionPatch
         if (ModConfiguration.Instance.CopyWorldDepth.Value &&
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 &&
             renderingData.cameraData.cameraTargetDescriptor.msaaSamples == 2 &&
-            !ModConfiguration.Instance.CockpitCoverage.Value &&
+            !CockpitCoveragePass.Enabled &&
             (!ModConfiguration.Instance.CockpitOcclusion.Value || !CockpitOcclusionPatch.PanelReady(camera)))
         {
             renderer.EnqueuePass(_copy ??= new DepthRequest(RenderPassEvent.AfterRenderingOpaques));
@@ -89,6 +89,7 @@ internal static class ClearAirOcclusionPatch
     internal static bool ForceRadialSeaForTest;
     internal static bool ForceSphereForTest;
     internal static Bounds ViewBounds { get; private set; }
+    internal static Vector3[]? ProbeCorners;
 
     // Falloff is forward depth. At that depth a wide asymmetric eye can
     // see a surface more than 250 m away. Bound both eyes before either draws.
@@ -124,7 +125,9 @@ internal static class ClearAirOcclusionPatch
                 // Bound the entire frustum, including bank, eye offset and the
                 // same 75 m pose/vegetation allowance as the radial test.
                 float down = -eyeToWorld.MultiplyVector(ray).y * (range / depth);
-                bounds.Encapsulate(eyeToWorld.MultiplyPoint3x4(ray * (range / depth)));
+                var corner = eyeToWorld.MultiplyPoint3x4(ray * (range / depth));
+                bounds.Encapsulate(corner);
+                if (ProbeCorners != null) ProbeCorners[eye * 4 + i] = corner;
                 if (!(Mathf.Abs(down) <= reach)) return false;
                 vertical = Mathf.Max(vertical, Mathf.Max(0,down) + offset + 75f);
             }
@@ -159,6 +162,29 @@ internal static class ClearAirOcclusionPatch
         count = Physics.OverlapBoxNonAlloc(ViewBounds.center, ViewBounds.extents, Nearby,
             Quaternion.identity, camera.cullingMask, QueryTriggerInteraction.Ignore);
         return CheckHits(aircraft, count);
+    }
+
+    // Diagnostic only. Repeat the box query after rendering without affecting either eye.
+    internal static string ProbeBox(Camera camera, float margin, int mask = ~0)
+    {
+        if (!GameManager.GetLocalAircraft(out var aircraft) || !aircraft) return "missing";
+        var extent = ViewBounds.extents - Vector3.one * (75f - margin);
+        return CheckHits(aircraft, Physics.OverlapBoxNonAlloc(ViewBounds.center, extent, Nearby,
+            Quaternion.identity, camera.cullingMask & mask, QueryTriggerInteraction.Ignore));
+    }
+
+    // A hit within the padding of any actual corner rules out every tighter
+    // enclosing shape with the same padding. A miss alone cannot prove clearance.
+    internal static string ProbeCornerPadding(Camera camera)
+    {
+        if (ProbeCorners == null || !GameManager.GetLocalAircraft(out var aircraft) || !aircraft) return "missing";
+        foreach (var corner in ProbeCorners)
+        {
+            var status = CheckHits(aircraft, Physics.OverlapSphereNonAlloc(corner, 74.9f, Nearby,
+                camera.cullingMask, QueryTriggerInteraction.Ignore));
+            if (status != "clear") return status;
+        }
+        return "clear";
     }
 
     private static string CheckHits(Aircraft aircraft, int count)

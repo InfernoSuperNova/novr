@@ -103,8 +103,27 @@ def verify(root, review=False):
                   "EndRenderPass: Not inside a Renderpass" not in line, line.strip())
     if (root / "views.txt").exists():
         return terrain_views(root, review)
+    if (root / "marked-graph.txt").exists():
+        before, marked = graph(root, "reference"), graph(root, "marked")
+        def marker(entry):
+            return entry[0] == "cockpitRenderer" and entry[1].startswith("NOVR Mark Cockpit Copy | color=_CameraOpaqueTexture ")
+        indices = [i for i, entry in enumerate(marked) if marker(entry)]
+        check(len(indices) == 2 and all(marked[i-1][1].startswith("Downsample Color") and
+              marked[i+1][1].startswith("DrawObjectsPass") for i in indices), "Unexpected copy probe placement")
+        check([e for e in marked if not marker(e)] == before == graph(root, "reference2"),
+              "Unexpected graph change outside copy probe")
+        for eye in (0, 1):
+            a, b = image(root, "reference", eye), image(root, "reference2", eye)
+            m = image(root, "marked", eye)
+            stable = np.abs(a-b).max(axis=2) <= 5
+            delta = np.minimum(np.abs(a-m), np.abs(b-m)).max(axis=2)
+            print(f"Eye {eye} stable {stable.mean():.3%}, max {delta.max()}/255, "
+                  f"changed >5/255 on {(stable & (delta > 5)).mean():.3%} of eye, "
+                  f">32/255 on {(stable & (delta > 32)).mean():.3%}")
+            check(stable.mean() > .95, "Unstable reference")
+        return
     before, after = graph(root, "reference"), graph(root, "skip")
-    trial, = [t for t in ("cloudquality", "worldcopy", "terrainpack", "terraindepth", "solartiles", "scenerytiles", "terraincache", "terrainfar", "terrainfilter", "terrainorder", "treeorder", "treedepth", "treelod", "treecasters", "treecard", "color", "decal", "post", "stack", "nearshadow", "hudcull", "allocation", "tiles", "ambient", "reconstruct", "depthformat", "occluders", "cockpitdepth", "cockpitalpha", "clearair", "cloudmask", "cloudrebuild", "cloudscale", "cloudsteps", "cloudspacing", "cloudstride") if (root / f"{t}-costs.txt").exists()]
+    trial, = [t for t in ("cloudquality", "worldcopy", "terrainpack", "terraindepth", "solartiles", "scenerytiles", "terraincache", "terrainfar", "terrainfilter", "terrainorder", "treeorder", "treedepth", "treelod", "treecasters", "treecard", "color", "decal", "post", "stack", "nearshadow", "hudcull", "allocation", "tiles", "ambient", "aoblur", "reconstruct", "depthformat", "occluders", "cockpitdepth", "cockpitalpha", "clearair", "cloudmask", "cloudrebuild", "cloudscale", "cloudsteps", "cloudspacing", "cloudstride") if (root / f"{t}-costs.txt").exists()]
     if trial == "cloudquality":
         world = "NOVR Main Camera"
         extra = {"NOVR Shared Sky", "NOVR Align Cloud Depth", "NOVR Reconstruct Clouds"}
@@ -406,6 +425,16 @@ def verify(root, review=False):
                     for camera, line in before]
         check(sum(a != b for a, b in zip(before, expected)) == 2 and expected == after,
               "Expected only the two world depth-normal stencil channels to change")
+    if trial == "aoblur":
+        world = [line for camera, line in before if camera == "NOVR Main Camera"]
+        for prefix in ("Blit SSAO", "DepthNormalOnlyPass |", "AO finalTexture _ScreenSpaceOcclusionTexture",
+                       "AO AOTexture _SSAO_OcclusionTexture0", "AO blurTexture _SSAO_OcclusionTexture1"):
+            check(sum(line.startswith(prefix) for line in world) == 2, f"Missing stereo {prefix}")
+        expected = [(camera, line.replace(" R8G8B8A8_UNorm ", " R8_UNorm ")
+                     if camera == "NOVR Main Camera" and line.startswith(("AO AOTexture ", "AO blurTexture "))
+                     else line) for camera, line in before]
+        check(sum(a != b for a, b in zip(before, expected)) == 4 and expected == after,
+              "Expected only the two intermediate AO textures per eye to switch to R8")
     if trial == "reconstruct":
         check(sum(line == "Blit SSAO" for _, line in before) == 2, "Missing AO")
         check(sum(line.startswith("DepthNormalOnlyPass |") for _, line in before) == 2 and

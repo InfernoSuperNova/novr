@@ -71,8 +71,10 @@ void main(uint3 thread : SV_DispatchThreadID)
             float4 left = skySample(p,outputSize.x);
             if (left.a >= 0) value = left;
         }
-        Rebuilt[p] = value;
-        Next[p] = z == 0 ? value : float4(0,0,0,-1);
+        // The one-texture path leaves the original left image in Unity.
+        // Negative flags are reserved for the full grid with shared_grid_init.
+        if (Phase.w != -1.) Rebuilt[p] = value;
+        if (Phase.w != -2.) Next[p] = z == 0 ? value : float4(0,0,0,-1);
         return;
     }
     // Only the raymarch reads this texture, at one Load coordinate per

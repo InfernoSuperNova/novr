@@ -26,6 +26,13 @@ internal sealed class GpuPassSurvey : IDisposable
     private static string PassName(object pass) => (string)NameProperty.GetValue(pass);
     private readonly Harmony _patch=new("novr.diagnostics.gpu-timers");
     private readonly IntPtr _callback;
+    [DllImport("CloudReplay")] private static extern int create_stock_timers(IntPtr texture);
+    [DllImport("CloudReplay")] private static extern IntPtr annotation_callback();
+    [DllImport("CloudReplay", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    private static extern void annotation_name(int id, string name);
+
+    private readonly IntPtr _annotation;
+    private readonly Dictionary<string,int> _labels = new();
     private readonly Camera _main;
     private readonly List<string>[] _names=new List<string>[128];
     private readonly int[] _frames=new int[128];
@@ -33,11 +40,17 @@ internal sealed class GpuPassSurvey : IDisposable
     private int _frame=-1, _slot=-1, _eye, _start;
     private string? _camera;
     private bool _armed, _closed, _opaque, _measuring;
-    private readonly bool _worldCosts = Environment.GetEnvironmentVariable("NOVR_WORLD_COSTS") is "1" or "solar" or "depth";
+    private readonly bool _worldCosts = Environment.GetEnvironmentVariable("NOVR_WORLD_COSTS") is "1" or "solar" or "depth" or "combined";
     private readonly bool _coverage = Environment.GetEnvironmentVariable("NOVR_GPU_COVERAGE") == "1";
     private readonly bool _cadence = Environment.GetEnvironmentVariable("NOVR_GPU_CADENCE") == "1";
     // One disjoint interval per block. Never subtract timestamps across blocks.
     private const int Block = 64;
+    // At 120 Hz a 60 s run needs 123 of the 128 pass-query sets.
+    private readonly int _passStride = Environment.GetEnvironmentVariable("NOVR_SUSTAINED") == "1" ? 59 : 10;
+    private readonly bool _focus = Environment.GetEnvironmentVariable("NOVR_GPU_FOCUS") == "1";
+    private bool _insideWindow;
+    private readonly int _windowStart = Environment.GetEnvironmentVariable("NOVR_SIMULATED_LOOK_DOWN") == "0" ? 37 : 42;
+    internal void SelectWindow(double elapsed) => _insideWindow = elapsed >= _windowStart && elapsed < _windowStart + 2;
     private int _marks;
 
     // In each pair keep one eye intact, swapping sides on the return sweep.
@@ -49,18 +62,24 @@ internal sealed class GpuPassSurvey : IDisposable
         return ((slot / 2) % 4) switch { 0 => "pixel", 1 => "left", 2 => "right", _ => "full" };
     }
 
-    internal GpuPassSurvey(Camera main)
+    internal GpuPassSurvey(Camera main, bool trace = false, bool stock = false)
     {
         _main=main;
         if (_cadence && _coverage) throw new InvalidOperationException("Separate coverage and cadence runs");
         for (int i=0;i<_names.Length;i++) _names[i]=new List<string>(80);
         var compiler=typeof(RenderGraph).Assembly.GetType(
             "UnityEngine.Rendering.RenderGraphModule.NativeRenderPassCompiler.NativePassCompiler",true);
-        int hr=create_timers((_coverage || _worldCosts) ? 1 : 0);
+        int hr=stock ? create_stock_timers(Texture2D.whiteTexture.GetNativeTexturePtr())
+            : create_timers((_coverage || _worldCosts) ? 1 : 0);
         if (hr<0) throw new InvalidOperationException($"Timestamp query allocation failed {hr:X8}");
         _callback=timer_callback();
         try
         {
+            if (trace)
+            {
+                _annotation=annotation_callback();
+                if (_annotation==IntPtr.Zero) throw new InvalidOperationException("Missing D3D11 annotation interface");
+            }
             _patch.Patch(AccessTools.Method(compiler,"ExecuteRenderGraphPass"),
                 prefix:new HarmonyMethod(typeof(GpuPassSurvey),nameof(Before)),
                 postfix:new HarmonyMethod(typeof(GpuPassSurvey),nameof(After)));
@@ -85,7 +104,8 @@ internal sealed class GpuPassSurvey : IDisposable
         {
             if (_frame!=frame)
             {
-                if (_cadence)
+                if (_annotation!=IntPtr.Zero) _frame=frame;
+                else if (_cadence)
                 {
                     if (_marks != 2*(frame-_start) || _marks >= 2*Block*_frames.Length)
                         throw new InvalidOperationException("Incomplete GPU cadence frame");
@@ -95,7 +115,12 @@ internal sealed class GpuPassSurvey : IDisposable
                 else
                 {
                     int n = frame - _start;
-                    if (_worldCosts ? n % 30 > 2 || n / 30 >= 42 : n % 10 != 0) return;
+                    if (_focus)
+                    {
+                        // Two seconds at 120 Hz, alternate frames to fit 128 query sets.
+                        if (!_insideWindow || n % 2 != 0) return;
+                    }
+                    else if (_worldCosts ? n % 30 > 2 || n / 30 >= 42 : n % _passStride != 0) return;
                     if (_slot+1>=_names.Length) return;
                     _frames[++_slot]=_frame=frame;
                 }
@@ -114,6 +139,22 @@ internal sealed class GpuPassSurvey : IDisposable
         var t=_current;
         __state=t!=null && t._camera!=null && t._frame==Time.frameCount;
         if (!__state || t==null) return;
+        if (t._annotation!=IntPtr.Zero)
+        {
+            string pass=PassName(__2);
+            if (pass=="DrawSkyboxPass") t._opaque=false;
+            string label=$"NOVR {t._eye} {t._camera} {pass}";
+            if (pass=="DrawObjectsPass" && t._camera=="world") label+=t._opaque ? " opaque" : " late";
+            if (!t._labels.TryGetValue(label,out int id))
+            {
+                id=t._labels.Count+1;
+                if (id>=256) throw new InvalidOperationException("Out of trace labels");
+                annotation_name(id,label);
+                t._labels.Add(label,id);
+            }
+            Cmd(__0).IssuePluginEvent(t._annotation,id);
+            return;
+        }
         if (t._cadence)
         {
             if ((t._marks&1)==0 && t._eye==0 && t._camera=="world")
@@ -147,6 +188,11 @@ internal sealed class GpuPassSurvey : IDisposable
     {
         if (!__state) return;
         var t=_current!;
+        if (t._annotation!=IntPtr.Zero)
+        {
+            Cmd(__0).IssuePluginEvent(t._annotation,0);
+            return;
+        }
         if (t._cadence)
         {
             var buffer=Cmd(__0);
@@ -204,6 +250,7 @@ internal sealed class GpuPassSurvey : IDisposable
     internal bool Save(string directory)
     {
         Drain();
+        if (_annotation!=IntPtr.Zero) return _labels.Count>0;
         if (_cadence)
         {
             using var file=File.CreateText(Path.Combine(directory,"gpu-cadence.csv"));

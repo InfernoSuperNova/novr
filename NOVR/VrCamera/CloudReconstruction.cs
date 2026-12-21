@@ -23,6 +23,25 @@ internal sealed class CloudReconstruction : IDisposable
     internal static bool AlignedDepth { get; private set; }
     [DllImport("CloudReplay")] private static extern void close_trial();
 
+    [DllImport("CloudReplay")] private static extern int shared_grid_init(IntPtr mask);
+    internal static bool SingleSky { get; private set; }
+
+    private static int InitHistory(IntPtr mask)
+    {
+        SingleSky = false;
+        if (FullGrid && Environment.GetEnvironmentVariable("NOVR_TEST_SINGLE_SKY") == "1")
+        {
+            try
+            {
+                int hr = shared_grid_init(mask);
+                SingleSky = hr >= 0;
+                return hr;
+            }
+            catch (EntryPointNotFoundException) { } // Older native module.
+        }
+        return history_init(mask);
+    }
+
     [DllImport("CloudReplay")] private static extern int history_init(IntPtr mask);
     [DllImport("CloudReplay")] private static extern IntPtr history_callback();
     [DllImport("CloudReplay")] private static extern IntPtr new_pose(ref Pose pose, IntPtr depth);
@@ -31,6 +50,11 @@ internal sealed class CloudReconstruction : IDisposable
     [DllImport("CloudReplay")] private static extern int direct_dispatches();
 
     private static readonly Dictionary<RenderTexture,IntPtr> Views = new();
+    // Each SRV owns a reference to the underlying resource. A pooled Unity
+    // wrapper can change storage, but a live resource's address cannot be reused.
+    private static readonly Dictionary<IntPtr,IntPtr> VerifiedViews = new();
+    internal static bool VerifyStorage { get; private set; }
+    internal static int StorageCount => VerifiedViews.Count;
     private static bool _compareDepth, _direct;
     private static int _directCommands;
 
@@ -39,6 +63,22 @@ internal sealed class CloudReconstruction : IDisposable
     private static IntPtr DepthView(RenderTexture depth)
     {
         if (!_direct) return IntPtr.Zero;
+        if (VerifyStorage)
+        {
+            if (!depth.IsCreated()) throw new InvalidOperationException("Released depth attachment");
+            var resource = depth.depth > 0 ? depth.GetNativeDepthBufferPtr() : depth.GetNativeTexturePtr();
+            if (!VerifiedViews.TryGetValue(resource, out var verified))
+            {
+                if (VerifiedViews.Count >= 16 || resource == IntPtr.Zero)
+                    throw new InvalidOperationException("Unstable native depth pool");
+                int result = view_depth(resource, out verified);
+                if (result < 0 || verified == IntPtr.Zero)
+                    throw new InvalidOperationException($"Unsupported native depth {result:X8}");
+                VerifiedViews.Add(resource,verified);
+            }
+            _directCommands++;
+            return verified;
+        }
         if (!Views.TryGetValue(depth,out var view))
         {
             if (Views.Count >= 16 || !depth.IsCreated())
@@ -159,6 +199,7 @@ internal sealed class CloudReconstruction : IDisposable
             {
                 _reuseFrame = Time.frameCount;
                 _sharedViews++;
+                TotalSharedViews++;
             }
             _recorded++;
         });
@@ -262,16 +303,22 @@ internal sealed class CloudReconstruction : IDisposable
     private readonly string? _path;
     internal static bool Runtime { get; private set; }
     internal static string? Failure => _failure;
+    // Unlike the renderer-local count, this survives reallocations during profiling.
+    internal static int TotalSharedViews { get; private set; }
     internal static int SharedViews => _sharedViews;
     internal static int Commands => _recorded;
+    internal static bool StockDispatchesValid => Runtime && !RenderedPair && _failure == null &&
+        !_direct && dispatches() == _recorded && direct_dispatches() == 0;
     internal static bool VerifyDispatches() => VerifyDispatches(out _);
 
     internal static bool VerifyDispatches(out double alpha)
     {
         alpha = -1;
-        if (!Runtime || !RenderedPair || _direct || _recorded == 0) return false;
+        if (!Runtime || !RenderedPair || _direct != VerifyStorage || _recorded == 0) return false;
         alpha = Alpha(_output);
-        return alpha > .01 && alpha <= 1 && dispatches() == _recorded && direct_dispatches() == 0;
+        int expected = VerifyStorage ? _recorded : 0;
+        return alpha > .01 && alpha <= 1 && dispatches() == _recorded &&
+            _directCommands == expected && direct_dispatches() == expected;
     }
     internal static void SimulateLostDepth()
     {
@@ -336,13 +383,16 @@ internal sealed class CloudReconstruction : IDisposable
             _initialized = true;
             CompareSharing = Runtime || Environment.GetEnvironmentVariable("NOVR_CLOUD_SHARE") == "1";
             _compareDepth = !Runtime && Environment.GetEnvironmentVariable("NOVR_CLOUD_DIRECT") == "1";
+            VerifyStorage = FullGrid && RTHandles.maxWidth == desc.width &&
+                Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-perf" &&
+                Environment.GetEnvironmentVariable("NOVR_TEST_DEPTH_STORAGE") == "1";
             if (_compareDepth && !CompareSharing) throw new InvalidOperationException("Direct trial requires shared sky");
             _directCommands = 0;
             _reuseFrame = -1;
             _sharedViews = 0;
             if (CompareSharing && !Interleaved) throw new InvalidOperationException("Sharing requires interleaved reconstruction");
             if (CompareSharing) _traceDepth = Create(_sceneSize,RenderTextureFormat.RFloat,true);
-            if (Interleaved && history_init(_traceDepth?.GetNativeTexturePtr() ?? IntPtr.Zero) < 0) throw new InvalidOperationException("History allocation failed");
+            if (Interleaved && InitHistory(_traceDepth?.GetNativeTexturePtr() ?? IntPtr.Zero) < 0) throw new InvalidOperationException("History allocation failed");
             _callback = Interleaved ? history_callback() : callback();
             Last[0] = Last[1] = _pending = -1;
             CloudResolutionTrial.Install(_patch);
@@ -429,7 +479,10 @@ internal sealed class CloudReconstruction : IDisposable
                 : new object[] { __0,__1,mask,shapeField,macroField,profileLut,erosionField,erosionWarpField,hazeMask });
             _pose.RowW.w = 1;
         }
-        var result = __0.CreateTexture(desc);
+        // The unmodified left grid is already the composite input. Only
+        // store its sky samples for the right eye, without a new graph target.
+        bool keepInput = SingleSky && _eye == 0;
+        var result = keepInput ? __1 : __0.CreateTexture(desc);
         using var builder = __0.AddUnsafePass<RebuildData>("NOVR Reconstruct Clouds", out var data);
         data.View = _pose;
         data.Eye = _eye;
@@ -438,7 +491,7 @@ internal sealed class CloudReconstruction : IDisposable
         data.Output = result;
         builder.UseTexture(data.Input);
         builder.UseTexture(data.Depth);
-        builder.UseTexture(result,AccessFlags.WriteAll);
+        if (!keepInput) builder.UseTexture(result,AccessFlags.WriteAll);
         builder.AllowPassCulling(false);
         builder.SetRenderFunc(static (RebuildData pass, UnsafeGraphContext context) =>
         {
@@ -455,14 +508,14 @@ internal sealed class CloudReconstruction : IDisposable
                 depth.rt.height != _sceneSize.y)
             {
                 _failure = $"Unexpected surfaces {input.rt.width} {depth.rt.width} {output.rt.width}";
-                cmd.Blit(input.rt,output.rt);
+                if (input.rt != output.rt) cmd.Blit(input.rt,output.rt);
                 return;
             }
             if (padded)
             {
                 // Preserve the stock filtering border in the padded allocation.
                 cmd.CopyTexture(input.rt,0,0,0,0,size.x,size.y,_input,0,0,0,0);
-                cmd.CopyTexture(input.rt,0,0,size.x,0,extra,size.y,output.rt,0,0,size.x,0);
+                if (input.rt != output.rt) cmd.CopyTexture(input.rt,0,0,size.x,0,extra,size.y,output.rt,0,0,size.x,0);
             }
             else cmd.CopyTexture(input.rt,Adaptive ? _fine! : _input);
             if (!_direct && pass.View.RowW.w == 0) StageDepth(cmd, depth.rt);
@@ -476,8 +529,11 @@ internal sealed class CloudReconstruction : IDisposable
                     cmd.CopyTexture(_traceDepth!,0,0,0,0,_fullSize.x,_fullSize.y,capture,0,0,0,0);
             }
             else cmd.IssuePluginEvent(_callback,0);
-            if (padded) cmd.CopyTexture(_output,0,0,0,0,size.x,size.y,output.rt,0,0,0,0);
-            else cmd.CopyTexture(_output,output.rt);
+            if (input.rt != output.rt)
+            {
+                if (padded) cmd.CopyTexture(_output,0,0,0,0,size.x,size.y,output.rt,0,0,0,0);
+                else cmd.CopyTexture(_output,output.rt);
+            }
             _recorded++;
         });
         __1 = result;
@@ -486,7 +542,7 @@ internal sealed class CloudReconstruction : IDisposable
     internal void Select(bool active)
     {
         if (!Runtime) CloudVolumeTrial.Active = CloudVolumeTrial.Requested && active;
-        _direct = _compareDepth && (CloudVolumeTrial.Requested || active);
+        _direct = VerifyStorage || _compareDepth && (CloudVolumeTrial.Requested || active);
         _share = CompareSharing && (_compareDepth || active);
         Apply((CompareSharing && !Adaptive) || active);
     }
@@ -571,6 +627,10 @@ internal sealed class CloudReconstruction : IDisposable
         }
         foreach (var view in Views.Values) release_depth(view);
         Views.Clear();
+        foreach (var view in VerifiedViews.Values) release_depth(view);
+        VerifiedViews.Clear();
+        VerifyStorage = false;
+        SingleSky = false;
         _compareDepth = _direct = false;
         if (!Runtime) CloudVolumeTrial.Release();
         Runtime = false;

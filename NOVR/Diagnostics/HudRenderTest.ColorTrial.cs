@@ -5,6 +5,8 @@ using System.IO;
 using HarmonyLib;
 using NOVR.VrCamera;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.XR;
 
@@ -12,6 +14,70 @@ namespace NOVR.Diagnostics;
 
 internal sealed partial class HudRenderTest
 {
+    // Mark only the opaque copy, never the camera color attachment.
+    private sealed class CockpitColorProbe : ScriptableRenderPass
+    {
+        internal int Eyes;
+        private sealed class Payload { internal int Eye; }
+
+        internal CockpitColorProbe() => renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
+
+        public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+        {
+            var camera = frameData.Get<UniversalCameraData>();
+            var resources = frameData.Get<UniversalResourceData>();
+            var copy = resources.cameraOpaqueTexture;
+            if (!camera.xr.enabled || camera.xr.singlePassEnabled || !copy.IsValid() ||
+                copy.Equals(resources.activeColorTexture)) return;
+            using var builder = graph.AddRasterRenderPass<Payload>("NOVR Mark Cockpit Copy", out var data);
+            data.Eye = camera.xr.multipassId;
+            builder.SetRenderAttachment(copy, 0, AccessFlags.Write);
+            builder.AllowPassCulling(false);
+            builder.SetRenderFunc((Payload pass, RasterGraphContext context) =>
+            {
+                context.cmd.ClearRenderTarget(RTClearFlags.Color, Color.magenta, 1, 0);
+                Eyes |= 1 << pass.Eye;
+            });
+        }
+    }
+
+    private IEnumerator CockpitColorTrial(Camera main, BenchmarkTargetProbe probe, int width, int height)
+    {
+        var cockpit = main.GetUniversalAdditionalCameraData().cameraStack.Find(c => c != null && c.name == "cockpitRenderer");
+        var displays = new List<XRDisplaySubsystem>();
+        SubsystemManager.GetSubsystems(displays);
+        var display = displays.Find(d => d.running);
+        if (cockpit == null || display == null) { _surveyFailure = "Missing cockpit or display"; yield break; }
+        var pass = new CockpitColorProbe();
+        var scale = Time.timeScale;
+        var end = new WaitForEndOfFrame();
+        bool mark = false;
+        void Enqueue(ScriptableRenderContext context, Camera camera)
+        {
+            if (mark && camera == cockpit) camera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(pass);
+        }
+        Time.timeScale = 0;
+        RenderPipelineManager.beginCameraRendering += Enqueue;
+        try
+        {
+            foreach (var mode in new[] { "reference", "marked", "reference2" })
+            {
+                mark = mode == "marked";
+                yield return new WaitForSecondsRealtime(.5f);
+                pass.Eyes = 0;
+                using (new RenderGraphSurvey(Path.Combine(_output, $"{mode}-graph.txt"))) yield return end;
+                if (pass.Eyes != (mark ? 3 : 0) || !probe.Matches(width, height, true, false))
+                { _surveyFailure = $"Invalid cockpit color probe during {mode}, eyes={pass.Eyes}"; yield break; }
+                for (int eye = 0; eye < 2; eye++) SaveEye(display, eye, mode);
+            }
+        }
+        finally
+        {
+            RenderPipelineManager.beginCameraRendering -= Enqueue;
+            Time.timeScale = scale;
+        }
+    }
+
     private IEnumerator ColorTrial(Camera main, BenchmarkTargetProbe probe, int width, int height)
     {
         var data = main.GetUniversalAdditionalCameraData();
@@ -273,7 +339,7 @@ internal sealed partial class HudRenderTest
                     for (int i=0; i<8; i++) yield return end;
                     while (CloudReconstruction.PhaseIndex != 0) yield return end;
                 }
-                if ((label is "terrainpack" or "terraindepth" or "solartiles" or "cloudquality" or "terraincache" or "terrainfar" or "terrainfilter" or "terrainorder" or "cloudmask" or "cockpitalpha" or "cloudrebuild" or "occluders" or "cockpitdepth" or "clearair" or "cloudscale" or "cloudsteps" or "cloudspacing" or "cloudstride") && !valid(skip))
+                if ((label is "aoblur" or "terrainpack" or "terraindepth" or "solartiles" or "cloudquality" or "terraincache" or "terrainfar" or "terrainfilter" or "terrainorder" or "cloudmask" or "cockpitalpha" or "cloudrebuild" or "occluders" or "cockpitdepth" or "clearair" or "cloudscale" or "cloudsteps" or "cloudspacing" or "cloudstride") && !valid(skip))
                 {
                     _surveyFailure = $"Unexpected {label} state during {mode}";
                     yield break;

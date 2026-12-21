@@ -1,5 +1,6 @@
 """Attribute elapsed time on the Unity main loop, including nested callbacks."""
 import csv
+from bisect import bisect_left, bisect_right
 import re
 import runpy
 from collections import Counter
@@ -72,7 +73,76 @@ def report(frames):
 
 
 
-def align(root,frames):
+def schedule(root, frames):
+    path = root/'schedule.csv'
+    if not path.exists():
+        return None
+    with path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    if len(rows) < 2 or not {'main','UnityGfxDeviceW','dxvk-cs'} <= {
+            key[:-4].split(':')[0] for key in rows[0] if key.endswith('_run')}:
+        raise ValueError('Missing scheduling counters')
+    tasks = [k[:-4] for k in rows[0] if k.endswith('_run')]
+    if 'dxvk-cs' in tasks:
+        print('Legacy capture without unique DXVK worker IDs, skipping ambiguous workers')
+        tasks = [k for k in tasks if not k.startswith('dxvk-')]
+    wall = [int(row['elapsed_ns'])/1e6 for row in rows]
+    mono = [int(row['monotonic_ns'])/1e6 for row in rows]
+    drift = max(abs((t-wall[0])-(m-mono[0])) for t,m in zip(wall,mono))
+    if drift > 2 or wall[0] > 100 or abs(wall[-1]-frames[-1]['end']) > 100:
+        raise ValueError('Scheduling observer and player timestamps disagree')
+    gaps = [b-a for a,b in zip(wall,wall[1:])]
+    if min(gaps) <= 0:
+        raise ValueError('Reversed host clock')
+    long = [i for i,f in enumerate(frames) if f['total'] >= 50]
+    print(f'Unity intervals >=50 ms {len(long)}, longest observer gap {max(gaps):.2f} ms')
+    for i in long:
+        frame = frames[i]
+        labels = sorted(set(frame)-{'ticks','end','total','xr_end'}, key=lambda k:-frame[k])
+        print(f"Sample {i} at {frame['end']/1000:.3f}s, {frame['total']:.2f} ms, " +
+              ', '.join(f'{k} {frame[k]:.2f}' for k in labels[:3]))
+        # Exclude the edges because the file marker only estimates the origin.
+        lo = frame['end']-frame['total']+5
+        hi = frame['end']-5
+        valid = [j for j,t in enumerate(wall) if lo<=t<=hi and int(rows[j]['read_ns'])<1e6]
+        if len(valid)<2 or wall[valid[-1]]-wall[valid[0]] < (hi-lo)*.7:
+            print('  Observer did not cover enough of the interval')
+            continue
+        a,b = valid[0],valid[-1]
+        print(f'  Sampled {wall[b]-wall[a]:.2f} ms, max observer gap {max(gaps[a:b]):.2f} ms')
+        for task in tasks:
+            run,ready = [(int(rows[b][task+k])-int(rows[a][task+k]))/1e6 for k in ('_run','_ready')]
+            if min(run,ready)<0:
+                raise ValueError('Reversed scheduling counters')
+            print(f'  {task:17} ran {run:7.2f} ms, runnable wait {ready:7.2f} ms')
+
+
+    return rows, tasks
+
+
+def ready_delays(schedule_data, calls, paired):
+    # Include the surrounding samples to allow for delayed schedstat updates.
+    # Waits on concurrent threads can overlap, so use the largest individual
+    # runnable wait rather than their sum.
+    rows,tasks = schedule_data
+    clock = [int(r['monotonic_ns']) for r in rows]
+    if any(b<=a for a,b in zip(clock,clock[1:])):
+        raise ValueError('Non-monotonic observer samples')
+    waits = {}
+    for i,call in enumerate(calls):
+        a = bisect_right(clock, call[10]-2_000_000)-1
+        b = bisect_left(clock, call[12]+2_000_000)
+        if a<0 or b>=len(rows):
+            continue
+        waits[i] = max(int(rows[b][k+'_ready'])-int(rows[a][k+'_ready']) for k in tasks)/1e6
+    for label,ids in [('all', waits),('repeat successor',paired)]:
+        samples = [waits[i] for i in ids if i in waits]
+        if samples:
+            print(f'  {label} largest worker runnable wait >0.5 ms in {sum(t>.5 for t in samples)}/{len(samples)} '
+                  f'windows around XR wait return to submit, median {median(samples):.3f} ms')
+
+
+def align(root,frames,schedule_data=None):
     # The two clocks have an uncertain fixed offset (file mtime). Check
     # actual intervals rather than interpreting sub-ms absolute differences.
     policy = (root/'xr-policy.txt').read_text().splitlines()
@@ -101,6 +171,54 @@ def align(root,frames):
     waits = [(f[10]-start)/1e6 for f in calls]
     print(f'{wait_stage} end vs XR wait return intervals r={correlation(diff(ends),diff(waits)):.4f}, '
           f'centered timestamp error p99 {p99:.3f} ms')
+    hz = next((rate for rate in (90,120) if f'NOVR_SIMULATED_HZ={rate}' in policy), None)
+    if hz:
+        # A repeat means the next frame was not selected. Its stage times
+        # are associations, not proof of which stage caused the delay.
+        end = start + round(frames[-1]['end']*1e6)
+        slots = sorted((f[4],f[2]) for kind,f in records((root/'monado.pb').read_bytes())
+                       if kind == 3 and f.get(1,0) == calls[0].get(1,0))
+        successors = [b+1-calls[0][2] for (_,a),(stamp,b) in zip(slots,slots[1:])
+                      if a == b and start <= stamp < end]
+        # A single delayed submission can span several repeated selections.
+        # Include its CPU intervals only once in the medians.
+        paired = sorted({i for i in successors if 0<=i<len(calls) and residual[i]<=2})
+        if 'NOVR_SUSTAINED=1' in policy and (root/'inland.csv').exists():
+            with (root/'inland.csv').open() as stream:
+                flags = [int(r['skip']) for r in csv.DictReader(stream)]
+            if len(flags)!=len(calls):
+                raise ValueError('Incomplete clearance sequence')
+            for i in range(45,len(flags)-44):
+                if flags[i] == flags[i-1]:
+                    continue
+                mode = 'clear air' if flags[i] else 'ambient occlusion'
+                print(f'Switch to {mode} at sample {i}')
+                for name,lo in [('before',i-45),('after',i)]:
+                    lag = [(f[12]-f[10])/1e6 for f in calls[lo:lo+45]]
+                    late = [j-i for j in paired if lo<=j<lo+45]
+                    print(f'  {name} 45 frames, wait return to submit median {median(lag):.2f} '
+                          f'max {max(lag):.2f} ms, paired repeat offsets {late}')
+        if paired:
+            print(f'{hz} Hz distinct repeat successors paired {len(paired)}/{len(set(successors))} '
+                  f'from {len(successors)} repeats, medians in ms')
+            if schedule_data is not None:
+                ready_delays(schedule_data, calls, paired)
+            for label,values in [('wait return to submit', [(f[12]-f[10])/1e6 for f in calls]),
+                                 ('submit to GPU signal', [(f[13]-f[12])/1e6 for f in calls])] + [
+                    (key,[s[key] for s in frames]) for key in
+                    (wait_stage, 'FinishFrameRendering','PlayerUpdateCanvases',
+                     'ScriptRunBehaviourUpdate','ScriptRunBehaviourLateUpdate','PhysicsFixedUpdate')]:
+                print(f'  {label} all {median(values):.2f}, repeat successor {median(values[i] for i in paired):.2f}')
+    for i, (s,f,p,q) in enumerate(zip(frames,calls,history[1:],history)):
+        if s['total'] < 50:
+            continue
+        if residual[i] > 2:
+            print(f'Long sample {i}, XR wait offset uncertain')
+            continue
+        print(f"Long sample {i}, {wait_stage} {s[wait_stage]:.2f} ms, "
+              f"prediction to wait return {(f[10]-f[9])/1e6:.2f} ms, "
+              f"prediction minus N-2 signal {(f[9]-q[13])/1e6:.2f} ms, "
+              f"N-2 submit to signal {(q[13]-q[12])/1e6:.2f} ms")
     for slow in [False,True]:
         samples = [(s,f,p,q) for s,f,p,q in zip(frames,calls,history[1:],history)
                    if (s['total']>1000/90)==slow]
@@ -165,6 +283,7 @@ if __name__ == '__main__':
     root = Path(sys.argv[1])
     frames = read(root)
     report(frames)
+    schedule_data = schedule(root,frames)
     pitch_trial(root,frames)
     if frames[0]['xr_end']:
-        align(root,frames)
+        align(root,frames,schedule_data)

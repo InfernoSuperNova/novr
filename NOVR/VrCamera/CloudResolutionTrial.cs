@@ -16,6 +16,27 @@ namespace NOVR.VrCamera;
 internal static class CloudResolutionTrial
 {
     internal static bool Compact;
+    private static readonly bool TestSkyAngle =
+        System.Environment.GetEnvironmentVariable("NOVR_TEST_SKY_ANGLE") == "1";
+    private static bool _down;
+    private static int _decisionFrame = -1, _stockEyes;
+    internal static bool StockPair => _decisionFrame == Time.frameCount && _stockEyes == 3;
+
+    // Full-grid sharing has no temporal dependencies. Decide once for both
+    // eyes before scheduling any mask/copy commands. Unity view Z points back.
+    private static bool UseStockPair(UniversalCameraData view)
+    {
+        if (!TestSkyAngle || !CloudReconstruction.Runtime || !CloudReconstruction.FullGrid) return false;
+        if (view.xr.multipassId == 0)
+        {
+            float forwardY = -view.GetViewMatrix().m21;
+            _down = forwardY < (_down && _decisionFrame == Time.frameCount - 1 ? -.30f : -.45f);
+            _decisionFrame = Time.frameCount;
+            _stockEyes = _down ? 1 : 0;
+        }
+        else if (_decisionFrame == Time.frameCount && _stockEyes == 1) _stockEyes = 3;
+        return _decisionFrame == Time.frameCount && _down;
+    }
 
     internal static void Install(Harmony patch)
     {
@@ -57,6 +78,7 @@ internal static class CloudResolutionTrial
                 CloudReconstruction.Failure != null)) return original;
             if (!CloudReconstruction.Fits(desc.width,desc.height)) return original;
             if (HudRenderTest.OmitRebuild) return .125f;
+            if (UseStockPair(view)) return original;
             CloudReconstruction.BeginView(view);
             CloudReconstruction.Packed = true;
             if (CloudReconstruction.FullGrid) return original;

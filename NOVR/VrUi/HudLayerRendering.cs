@@ -166,7 +166,7 @@ internal static class HudLayerRendering
                 _cachedMainCameraData = mainCamera.GetComponent<UniversalAdditionalCameraData>();
             }
 
-            if (_cachedMainCameraData != null && ModConfiguration.Instance.CockpitCoverage.Value)
+            if (_cachedMainCameraData != null && CockpitCoveragePass.Enabled)
                 CockpitCoveragePass.Instance.Enqueue(context, mainCamera, _cachedMainCameraData);
 
             var stack = _cachedMainCameraData != null ? _cachedMainCameraData.cameraStack : null;

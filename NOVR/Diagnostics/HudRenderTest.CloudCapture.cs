@@ -26,8 +26,9 @@ internal sealed partial class HudRenderTest
     {
         if (source.width == dest.width && source.height == dest.height)
             cmd.CopyTexture(source, dest);
-        else if (source.width == 640 && dest.width == 540 && source.height == 540 && dest.height == 540)
-            cmd.CopyTexture(source, 0, 0, 0, 0, 540, 540, dest, 0, 0, 0, 0);
+        else if (source.width == 640 && VrCamera.CloudController.SupportsPaddedGrid(dest.width * 4) &&
+                 source.height == dest.width && dest.height == dest.width)
+            cmd.CopyTexture(source, 0, 0, 0, 0, dest.width, dest.height, dest, 0, 0, 0, 0);
         else throw new InvalidOperationException($"Unexpected cloud capture {source.width}x{source.height}");
     }
 
@@ -195,7 +196,7 @@ internal sealed partial class HudRenderTest
     private IEnumerator CaptureCloudHistory(BenchmarkTargetProbe probe, int width, int height)
     {
         const int frames = 12;
-        if (width != height || (width != 3036 && !((width is 2160 or 2480) && VrCamera.CloudReconstruction.FullGrid)))
+        if (width != height || (width != 3036 && !(VrCamera.CloudController.SupportsPaddedGrid(width) && VrCamera.CloudReconstruction.FullGrid)))
             throw new InvalidOperationException("Expected 3036 square or 2160/2480 square full grid XR");
         int grid = width / 4;
         var patch = new Harmony("novr.diagnostics.cloud-history");
@@ -249,6 +250,9 @@ internal sealed partial class HudRenderTest
                     throw new InvalidOperationException("Cloud history lost a view");
                 if (paired && !VrCamera.CloudReconstruction.RenderedPair)
                     throw new InvalidOperationException("Lost runtime cloud pair during capture");
+                if (Environment.GetEnvironmentVariable("NOVR_COCKPIT_COVERAGE") == "1" &&
+                    !VrCamera.CockpitCoveragePass.Instance.Valid)
+                    throw new InvalidOperationException("Lost stereo cockpit coverage during cloud capture");
                 poses.Write(Time.frameCount);
                 poses.Write(Time.realtimeSinceStartupAsDouble);
                 for (int eye=0; eye<2; eye++)

@@ -891,8 +891,11 @@ internal sealed partial class HudRenderTest
                 spawnOffset = horizontal - heading * 2800 + Vector3.up * (500 + Mathf.Max(0, offset.y));
             }
         }
-        if (InlandBenchmark && Environment.GetEnvironmentVariable("NOVR_LOW_INLAND") != null)
-            spawnOffset.y -= Environment.GetEnvironmentVariable("NOVR_INLAND_CLOSE") == "1" ? 260 : 165;
+        // The close route also serves as the control with stock ambient occlusion.
+        if (InlandBenchmark && Environment.GetEnvironmentVariable("NOVR_INLAND_CLOSE") == "1")
+            spawnOffset.y -= 260;
+        else if (InlandBenchmark && Environment.GetEnvironmentVariable("NOVR_LOW_INLAND") != null)
+            spawnOffset.y -= 165;
         globalPosition += spawnOffset;
         rotation = Quaternion.LookRotation(heading + Vector3.up * .035f, Vector3.up);
         startingVel = heading * 100;

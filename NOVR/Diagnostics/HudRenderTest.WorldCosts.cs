@@ -22,6 +22,12 @@ internal sealed partial class HudRenderTest
         private readonly SceneryPartitionTrial? _split;
         private readonly int _start = Time.frameCount + 1;
         private static readonly string[] Groups = { "near","far","scenery","solar","trees","placebo" };
+        private readonly bool _combined = Environment.GetEnvironmentVariable("NOVR_WORLD_COSTS") == "combined";
+        private static readonly string[] Combined = { "trees","roads","fields","solar","placebo" };
+        private readonly List<MeshRenderer> _roads = new(), _fields = new();
+        private static readonly string[] Ranges = { "far","25km","50km","placebo" };
+        private readonly bool _ranges = Environment.GetEnvironmentVariable("NOVR_WORLD_RANGES") is "1" or "lod";
+        private readonly bool _lod = Environment.GetEnvironmentVariable("NOVR_WORLD_RANGES") == "lod";
         private string _group = "full";
         private bool _done;
         private readonly bool _depth = Environment.GetEnvironmentVariable("NOVR_WORLD_COSTS") == "depth";
@@ -44,11 +50,23 @@ internal sealed partial class HudRenderTest
                 if (!r.enabled || r.forceRenderingOff || r.gameObject.layer != 6) continue;
                 if (r.name == "NOVR terrain tile") _terrain.Add(r);
                 else if (r.name == "NOVR scenery tile") _scenery.Add(r);
+                else if (_combined && r.name == "NOVR solar tile") _solar.Add(r);
                 else if (r.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh &&
                          f.sharedMesh.name == "terrain_inland1_solarfarm1") _solar.Add(r);
             }
-            if (_terrain.Count != 558 || _scenery.Count != 193 || (!_depth && _solar.Count != 1))
+            if (_terrain.Count != 558 || _scenery.Count != 193 || (!_depth && !_combined && _solar.Count != 1))
                 throw new InvalidOperationException($"Unexpected world sets {_terrain.Count}/{_scenery.Count}/{_solar.Count}");
+            if (_combined)
+            {
+                foreach (var tile in _scenery)
+                {
+                    var mesh = tile.transform.parent.parent.GetComponent<MeshFilter>().sharedMesh;
+                    if (mesh.name == "terrain_inland1_roads_x1y1") _roads.Add(tile);
+                    else if (mesh.name == "terrain_inland1_fieldbase1") _fields.Add(tile);
+                }
+                if (_roads.Count+_fields.Count != 193 || _solar.Count < 2)
+                    throw new InvalidOperationException("Missing partitioned roads, fields or solar");
+            }
             if (Environment.GetEnvironmentVariable("NOVR_WORLD_COSTS") == "solar")
             {
                 _split = new SceneryPartitionTrial();
@@ -78,6 +96,14 @@ internal sealed partial class HudRenderTest
             if (_split != null && (!_split.Valid(_group == "split") || _solar[0].forceRenderingOff != (_group == "split")))
                 throw new InvalidOperationException("Solar state changed");
             if (_eyes != (_group == "depth" ? 3 : 0)) throw new InvalidOperationException("Missing depth pair");
+            if (_combined)
+            {
+                if (!CockpitCoveragePass.Instance.Valid || TerrainDepth.Active?.BothEyes != true ||
+                    ClearAirOcclusionPatch.SkippingThisFrame)
+                    throw new InvalidOperationException("Combined world passes changed");
+                foreach (var r in _hidden)
+                    if (_lod ? !TerrainLodTrial.Valid(r) : !r.forceRenderingOff) throw new InvalidOperationException("Omission lost");
+            }
             float yaw = Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg;
             _log.WriteLine(FormattableString.Invariant($"{Time.frameCount},{_group},{_hidden.Count},{_treeDrawCalls},{yaw:F3}"));
             _treeDrawCalls = 0;
@@ -110,22 +136,33 @@ internal sealed partial class HudRenderTest
                 _split.Apply(true);
                 return;
             }
-            _group = Groups[(block + block/Groups.Length) % Groups.Length];
+            var groups = _combined ? (_ranges ? Ranges : Combined) : Groups;
+            _group = groups[(block + block/groups.Length) % groups.Length];
             if (_group == "trees") _omitTreeDraw = true;
             if (_group is "trees" or "placebo") return;
-            var targets = _group == "solar" ? _solar : _group == "scenery" ? _scenery : _terrain;
+            var targets = _group switch
+            {
+                "solar" => _solar, "roads" => _roads, "fields" => _fields,
+                "scenery" => _scenery, _ => _terrain
+            };
             foreach (var r in targets)
             {
                 if (!r || !r.enabled || r.forceRenderingOff) throw new InvalidOperationException("Lost world renderer");
                 if (targets == _terrain)
                 {
+                    if (_ranges)
+                    {
+                        float range = _group == "50km" ? 50000f : _group == "25km" ? 25000f : 0f;
+                        if (r.bounds.SqrDistance(APIBus.MainCamera!.transform.position) < range*range) continue;
+                    }
                     var shader = r.sharedMaterial.shader.name;
                     if (shader is not ("Shader Graphs/TerrainShader2" or "Universal Render Pipeline/Lit"))
                         throw new InvalidOperationException(shader);
                     if ((shader == "Shader Graphs/TerrainShader2") != (_group == "near")) continue;
                 }
                 _hidden.Add(r);
-                r.forceRenderingOff = true;
+                if (_lod) TerrainLodTrial.Select(r,true);
+                else r.forceRenderingOff = true;
             }
             if (_hidden.Count == 0) throw new InvalidOperationException("Empty world group");
         }
@@ -135,7 +172,12 @@ internal sealed partial class HudRenderTest
             if (_group == "split") _split!.Apply(false);
             _eyes = 0;
             _omitTreeDraw = false;
-            foreach (var r in _hidden) if (r) r.forceRenderingOff = false;
+            foreach (var r in _hidden)
+                if (r)
+                {
+                    if (_lod) TerrainLodTrial.Select(r,false);
+                    else r.forceRenderingOff = false;
+                }
             _hidden.Clear();
             _group = "full";
         }
@@ -146,6 +188,7 @@ internal sealed partial class HudRenderTest
             _done = true;
             Restore();
             if (_depth) CockpitOcclusionPatch.Diagnostic = null;
+            if (_lod) TerrainLodTrial.Clear();
             _split?.Dispose();
             _patch.UnpatchSelf();
             _log.Dispose();

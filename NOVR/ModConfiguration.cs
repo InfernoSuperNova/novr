@@ -36,7 +36,9 @@ public class ModConfiguration
     public readonly ConfigEntry<bool> TileSolar;
     public readonly ConfigEntry<bool> LateTerrain;
     public readonly ConfigEntry<bool> CacheTerrain;
+    public readonly ConfigEntry<bool> DistantTerrainLod;
     public readonly ConfigEntry<bool> PrimeTerrain;
+    public readonly ConfigEntry<bool> SimplifyTerrainNormals;
     public readonly ConfigEntry<bool> StereoVegetation;
     public readonly ConfigEntry<bool> ClearAirOcclusion;
     public readonly ConfigEntry<bool> CopyWorldDepth;
@@ -239,6 +241,18 @@ public class ModConfiguration
             "Experimental Distant Terrain Cache",
             false,
             "Cache Inverno terrain colour beyond 10 km. Requires Terrain Tiles and Late Terrain. Adds 43 MiB plus temporary buffers. Distant snow and lighting may look different.");
+
+        SimplifyTerrainNormals = config.Bind(
+            "Performance",
+            "Experimental Terrain Normals",
+            false,
+            "Use the terrain normal map for ambient occlusion while retaining detailed surface shading. Requires the Inverno distant terrain cache. Close contact shadows may differ.");
+
+        DistantTerrainLod = config.Bind(
+            "Performance",
+            "Experimental Distant Terrain Geometry",
+            false,
+            "Simplify Inverno terrain beyond 51 km in both eyes. Requires Terrain Tiles, Late Terrain, Distant Terrain Cache and TerrainLod.dll beside NOVR.dll. Enable before loading the map. Adds about 9 MiB of index buffers.");
 
         PrimeTerrain = config.Bind(
             "Performance",

@@ -25,13 +25,14 @@ internal sealed class TerrainTileSet : IDisposable
     internal MeshRenderer Original => _original;
     internal Material? LateMaterial => _late;
     internal MeshRenderer[] Renderers() => _root.GetComponentsInChildren<MeshRenderer>(true);
+    internal bool HasLods { get; private set; }
     internal long BufferBytes { get; private set; }
     internal int TriangleCount { get; private set; }
     internal double MainMs { get; private set; }
     internal double PeakSliceMs { get; private set; }
     internal volatile bool Splitting;
 
-    internal IEnumerator Build(MeshRenderer r, Mesh mesh, int side = 12, bool scenery = false)
+    internal IEnumerator Build(MeshRenderer r, Mesh mesh, int side = 12, bool scenery = false, bool buildLods = false)
     {
         var timer = System.Diagnostics.Stopwatch.StartNew();
         var materials = r.sharedMaterials;
@@ -62,6 +63,12 @@ internal sealed class TerrainTileSet : IDisposable
             throw new InvalidOperationException("Unsupported terrain layout");
         var attrs = mesh.GetVertexAttributes();
         var packing = scenery ? null : Environment.GetEnvironmentVariable("NOVR_TERRAIN_PACK");
+        bool lod = !scenery && Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-perf" &&
+            (Environment.GetEnvironmentVariable("NOVR_WORLD_RANGES") == "lod" ||
+             Environment.GetEnvironmentVariable("NOVR_DISTANT_LOD") is "active" or "control" or "tracking" or "verify");
+        if (buildLods && (scenery || packing != null || lod))
+            throw new InvalidOperationException("Incompatible terrain mesh modes");
+        HasLods = buildLods;
         bool compact = packing == "1";
         if (compact || packing == "paired")
         {
@@ -135,6 +142,15 @@ internal sealed class TerrainTileSet : IDisposable
                         var range = ranges[sub];
                         var slice = indices.GetSubArray(range.indexStart, range.indexCount);
                         result[sub] = TerrainPartition.Split(vertices, slice, bounds, token, side, stride, chunk: solar);
+                        if (lod || buildLods)
+                            foreach (var piece in result[sub])
+                            {
+                                token.ThrowIfCancellationRequested();
+                                if (piece == null) continue;
+                                if (buildLods)
+                                    piece.Reduced = new TerrainPartition.Tile(Array.Empty<byte>(), TerrainLod.Reduce(piece, TerrainLod.ErrorLimit));
+                                else Diagnostics.TerrainLodTrial.Reduce(piece);
+                            }
                         if (compact)
                         {
                             var pieces = result[sub];
@@ -184,13 +200,22 @@ internal sealed class TerrainTileSet : IDisposable
                 if (tile.GetVertexBufferStride(0) != outputStride)
                     throw new InvalidOperationException("Vertex layout mismatch");
                 tile.SetVertexBufferData<byte>(part.Vertices, 0, 0, part.Vertices.Length);
-                tile.SetIndexBufferParams(part.Indices.Length, IndexFormat.UInt16);
-                tile.SetIndexBufferData<ushort>(part.Indices, 0, 0, part.Indices.Length);
-                tile.subMeshCount = 1;
-                tile.SetSubMesh(0, new SubMeshDescriptor(0, part.Indices.Length, MeshTopology.Triangles));
+                if (part.Reduced != null && (buildLods || Diagnostics.TerrainLodTrial.Shared))
+                    TerrainLod.UploadIndices(tile, part.Indices, part.Reduced.Indices);
+                else
+                {
+                    tile.SetIndexBufferParams(part.Indices.Length, IndexFormat.UInt16);
+                    tile.SetIndexBufferData<ushort>(part.Indices, 0, 0, part.Indices.Length);
+                    tile.subMeshCount = 1;
+                    tile.SetSubMesh(0, new SubMeshDescriptor(0, part.Indices.Length, MeshTopology.Triangles));
+                }
                 tile.RecalculateBounds();
                 tile.UploadMeshData(true);
                 Attach(tile, materials[sub], sub);
+                if (buildLods) bufferBytes += part.Reduced!.Indices.Length * sizeof(ushort);
+                else if (part.Reduced != null)
+                    Diagnostics.TerrainLodTrial.Add(_root.transform.GetChild(_root.transform.childCount-1)
+                        .GetComponent<MeshRenderer>(), tile, part.Reduced, part.Indices.Length);
                 if (packing == "paired")
                     Diagnostics.TerrainPackTrial.Add(_root.transform.GetChild(_root.transform.childCount-1)
                         .GetComponent<MeshFilter>(), tile, part);
@@ -221,6 +246,7 @@ internal sealed class TerrainTileSet : IDisposable
         go.transform.SetParent(_root.transform, false);
         go.AddComponent<MeshFilter>().sharedMesh = tile;
         var t = go.AddComponent<MeshRenderer>();
+        if (HasLods) t.forceMeshLod = 0;
         t.sharedMaterial = material;
         t.lightmapIndex = r.lightmapIndex;
         t.lightmapScaleOffset = r.lightmapScaleOffset;

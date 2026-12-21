@@ -30,6 +30,7 @@ internal static class CloudViewportPatch
                 CameraStateManager.cameraMode != CameraMode.cockpit ||
                 SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) return;
 
+            XrPerformanceController.ActiveProfile?.Observe(__1);
             var desc = __1.cameraTargetDescriptor;
             if (ModConfiguration.Instance?.ReconstructClouds.Value == true)
                 CloudController.Observe(__1);

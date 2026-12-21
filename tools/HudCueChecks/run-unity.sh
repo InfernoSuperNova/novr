@@ -5,6 +5,17 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 game=${NUCLEAR_OPTION_GAME_DIR:-"$HOME/.steam/steam/steamapps/common/Nuclear Option"}
 plugin="$repo/build-output/plugins/NOVR.dll"
 test -f "$plugin"
+if [[ ${1:-} == mission-perf && ${NOVR_CLEAR_AIR:-0} != 1 &&
+      ( -n ${NOVR_LOW_INLAND:-} || -n ${NOVR_LOW_SEA:-} || ${NOVR_WORLD_COPY:-0} == 1 ) ]]; then
+    echo 'Low clearance probes and world depth copy require NOVR_CLEAR_AIR=1. For stock AO, unset NOVR_LOW_INLAND, NOVR_LOW_SEA and NOVR_WORLD_COPY.' >&2
+    exit 2
+fi
+if [[ -n ${NOVR_JOB_WORKERS:-} ]]; then
+    [[ ${NOVR_CPU_THREADS:-0} == 1 && $NOVR_JOB_WORKERS =~ ^[1-9]$ ]] || exit 2
+fi
+if [[ -n ${NOVR_PLAYER_CPUS:-} ]]; then
+    [[ ${NOVR_CPU_THREADS:-0} == 1 && ( $NOVR_PLAYER_CPUS == all || $NOVR_PLAYER_CPUS =~ ^[0-9]+(,[0-9]+)*$ ) ]] || exit 2
+fi
 test -f "$game/NuclearOption.exe"
 # Even on a private display the simulation competes for the same GPU.
 if pgrep -ix 'NuclearOption.e|NuclearOption.exe|NuclearOption' >/dev/null; then
@@ -29,16 +40,57 @@ if [[ ${NOVR_TEST_ALL_PRIMES:-0} == 1 && ${NOVR_TERRAIN_PRIME:-0} != 1 ]]; then
     exit 2
 fi
 if [[ ${NOVR_TERRAIN_PRIME:-0} == 1 ]]; then
-    [[ ${NOVR_TERRAIN_CACHE:-} == active && -z ${NOVR_WORLD_COSTS:-} && -z ${NOVR_PERF_SURVEY:-} ]] || exit 2
+    [[ ${NOVR_TERRAIN_CACHE:-} == active && ( -z ${NOVR_WORLD_COSTS:-} || ${NOVR_WORLD_COSTS:-} == combined ) && -z ${NOVR_PERF_SURVEY:-} ]] || exit 2
 fi
 if [[ -n ${NOVR_SOLAR_RUNTIME:-} || ${NOVR_PERF_SURVEY:-} == solartiles ]]; then
     [[ ${NOVR_SOLAR_RUNTIME:-} =~ ^(reference|active)$ && ${NOVR_TERRAIN_RUNTIME:-} == startup &&
-       ${NOVR_INLAND:-} == 1 && ( -z ${NOVR_WORLD_COSTS:-} || ${NOVR_WORLD_COSTS:-} == depth ) ]] || exit 2
+       ${NOVR_INLAND:-} == 1 && ( -z ${NOVR_WORLD_COSTS:-} || ${NOVR_WORLD_COSTS:-} =~ ^(depth|combined)$ ) ]] || exit 2
 fi
-if [[ ${NOVR_WORLD_COSTS:-0} =~ ^(1|solar|depth)$ ]]; then
+if [[ ${NOVR_WORLD_COSTS:-} == combined ]]; then
+    [[ ${NOVR_SOLAR_RUNTIME:-} == active && ${NOVR_TERRAIN_PRIME:-} == 1 && ${NOVR_TERRAIN_NORMALS:-} == 1 &&
+       ${NOVR_COCKPIT_COVERAGE:-} == 1 && ${NOVR_LOW_INLAND:-} == bounds && ${NOVR_INLAND_CLOSE:-} == 1 ]] || exit 2
+fi
+if [[ ${NOVR_WORLD_COSTS:-0} =~ ^(1|solar|depth|combined)$ ]]; then
     [[ ${NOVR_GPU_TIMERS:-0} == 1 && ${NOVR_GPU_CADENCE:-0} == 0 && ${NOVR_GPU_COVERAGE:-0} == 0 &&
        ${NOVR_TERRAIN_CACHE:-} == active && ${NOVR_SCENERY_RUNTIME:-} == startup &&
        ${NOVR_SIMULATED_MOTION:-0} == 1 && -z ${NOVR_PERF_SURVEY:-} && -z ${NOVR_TREE_COSTS:-} ]] || exit 2
+fi
+if [[ ${NOVR_AO_DEPTH:-0} == 1 ]]; then
+    [[ ${NOVR_SUSTAINED:-0} == 1 && ${NOVR_MATCH_ROUTE:-0} == 1 &&
+       ${NOVR_COCKPIT_COVERAGE:-0} == 1 && ${NOVR_LOW_INLAND:-} == bounds &&
+       ${NOVR_CLEAR_AIR:-0} == 1 && -z ${NOVR_GPU_TIMERS:-} &&
+       -z ${NOVR_CLOUD_MASK_LIVE:-} && -n ${NOVR_MONADO_JSON:-} ]] || exit 2
+fi
+if [[ ${NOVR_GPU_STOCK:-0} == 1 ]]; then
+    [[ ${NOVR_SUSTAINED:-0} == 1 && ${NOVR_MATCH_ROUTE:-0} == 1 &&
+       ${NOVR_GPU_TIMERS:-0} == 1 && ${NOVR_GPU_CADENCE:-0} == 0 &&
+       ${NOVR_SIMULATED_LOOK_DOWN:-} =~ ^[01]$ && -f ${NOVR_REBUILD_DLL:-} &&
+       -z ${NOVR_CLOUD_RUNTIME:-} && -z ${NOVR_REBUILD_LIVE:-} && -z ${NOVR_WORLD_COSTS:-} ]] || exit 2
+fi
+if [[ ${NOVR_GPU_FOCUS:-0} == 1 ]]; then
+    [[ ${NOVR_SUSTAINED:-0} == 1 && ${NOVR_MATCH_ROUTE:-0} == 1 &&
+       ${NOVR_GPU_TIMERS:-0} == 1 && ${NOVR_GPU_CADENCE:-0} == 0 &&
+       ${NOVR_GPU_COVERAGE:-0} == 0 && ${NOVR_SIMULATED_HZ:-0} == 120 ]] || exit 2
+fi
+if [[ ${NOVR_SUSTAINED:-0} == 1 ]]; then
+    # 60 seconds at 120 Hz fits 128 blocks of 64 stereo query pairs.
+    [[ ${1:-fixture} == mission-perf && ${NOVR_SIMULATED_MOTION:-0} == 1 &&
+       -z ${NOVR_NGFX:-} && -z ${NOVR_PERF_SURVEY:-} ]] || exit 2
+    if [[ -z ${NOVR_GPU_TIMERS:-} ]]; then
+        # Timer-free delivery comparison, including the stock cloud renderer.
+        [[ -z ${NOVR_GPU_CADENCE:-} && -z ${NOVR_GPU_COVERAGE:-} &&
+           -z ${NOVR_WORLD_COSTS:-} && ${NOVR_INLAND:-0} == 1 &&
+           ${NOVR_INLAND_CLOSE:-0} == 1 && ( ${NOVR_SIMULATED_LOOK_DOWN:-} == 1 ||
+           ( ${NOVR_SIMULATED_LOOK_DOWN:-} == 0 && ${NOVR_MATCH_ROUTE:-0} == 1 ) ) &&
+           ${NOVR_TEST_FRAME_PROFILE:-0} == 1 ]] || exit 2
+    elif [[ ${NOVR_GPU_TIMERS:-0} != 1 || ( ${NOVR_REBUILD_LIVE:-} != active && ${NOVR_CLOUD_RUNTIME:-} != active && ${NOVR_GPU_STOCK:-0} != 1 ) ]]; then
+        echo "Sustained GPU queries need cloud reconstruction. Unset timers for stock clouds." >&2
+        exit 2
+    elif [[ ${NOVR_GPU_CADENCE:-0} != 1 ]]; then
+        [[ ${NOVR_GPU_CADENCE:-0} == 0 && ${NOVR_GPU_COVERAGE:-0} == 0 &&
+           -z ${NOVR_WORLD_COSTS:-} && ${NOVR_LOW_INLAND:-} == bounds &&
+           ${NOVR_COCKPIT_COVERAGE:-0} == 1 && ${NOVR_TERRAIN_PRIME:-0} == 1 ]] || exit 2
+    fi
 fi
 if [[ ${NOVR_GPU_CADENCE:-0} == 1 && ( ${NOVR_GPU_TIMERS:-0} != 1 || ${NOVR_GPU_COVERAGE:-0} == 1 ||
       ${NOVR_TERRAIN_SHADING:-0} == 1 || ${NOVR_TERRAIN_DISTANCE:-0} == 1 ) ]]; then
@@ -79,6 +131,9 @@ done
 export NOVR_HUD_TEST_PROFILE="${1:-fixture}"
 export NOVR_PERF_XR=0
 if [[ $NOVR_HUD_TEST_PROFILE == mission-perf && -n ${NOVR_MONADO_JSON:-} ]]; then
+    if [[ -n ${NOVR_NGFX:-} ]]; then
+        [[ ${NOVR_GPU_TIMERS:-0} == 1 && -x $NOVR_NGFX && ${NOVR_NGFX_SUBMITS:-32000} =~ ^[0-9]+$ && -z ${NOVR_CPU_THREADS:-} && -z ${NOVR_QUEUE_LAYER:-} ]] || exit 2
+    fi
     test -f "$NOVR_MONADO_JSON"
     export NOVR_SIMULATED_EYE_SIZE="${NOVR_SIMULATED_EYE_SIZE:-3036}"
     [[ $NOVR_SIMULATED_EYE_SIZE =~ ^[1-9][0-9]{3}$ && $NOVR_SIMULATED_EYE_SIZE -le 8192 ]] || exit 2
@@ -91,22 +146,25 @@ if [[ $NOVR_HUD_TEST_PROFILE == mission-perf && -n ${NOVR_MONADO_JSON:-} ]]; the
         echo "The downward sweep requires simulated motion." >&2
         exit 2
     fi
+    if [[ ${NOVR_SIMULATED_LOOK_DOWN:-0} == 1 && ${NOVR_MATCH_ROUTE:-0} == 1 ]]; then
+        [[ ${NOVR_SUSTAINED:-0} == 1 && ${NOVR_INLAND_CLOSE:-0} == 1 && ${NOVR_INLAND:-0} == 1 ]] || exit 2
+    fi
     if [[ ${NOVR_SIMULATED_STEAM_LINK:-0} == 1 && ${NOVR_SIMULATED_WIDE_RIGHT:-0} == 1 ]]; then
         echo "Use either measured Steam Link projections or the asymmetric stress test" >&2
         exit 2
     fi
     # Only record benchmark knobs. Keep unrelated host environment private.
-    for knob in NOVR_SIMULATED_HZ NOVR_SIMULATED_STEAM_LINK NOVR_TEST_CLOUD_MIRROR NOVR_TEST_URP_SCALE NOVR_EXPECT_EYE_SIZE NOVR_SIMULATED_GPU_POLL U_PACING_APP_USE_MIN_FRAME_PERIOD U_PACING_APP_MIN_MARGIN_MS \
-        NOVR_TEST_ALL_PRIMES NOVR_TERRAIN_PACK NOVR_MATCH_ROUTE NOVR_SIMULATED_LOOK_DOWN NOVR_LOW_INLAND NOVR_INLAND_CLOSE U_PACING_APP_IMMEDIATE_WAIT_FRAME_RETURN U_PACING_APP_IMMEDIATE_WAIT_FRAME_RETURN_BELOW_REFRESH \
+    for knob in NOVR_GPU_STOCK NOVR_PIPELINE_TRACE NOVR_STEREO_SEAMS NOVR_GPU_FOCUS NOVR_AO_DEPTH NOVR_JOB_WORKERS NOVR_PLAYER_CPUS NOVR_RAM_METRICS NOVR_AO_MARGINS NOVR_SUSTAINED NOVR_DXVK_SEED NOVR_SIMULATED_SKY_SWEEP NOVR_TEST_DEPTH_STORAGE NOVR_TEST_SKY_ANGLE NOVR_TEST_SINGLE_SKY NOVR_SIMULATED_HZ NOVR_SIMULATED_STEAM_LINK NOVR_TEST_CLOUD_MIRROR NOVR_TEST_URP_SCALE NOVR_EXPECT_EYE_SIZE NOVR_SIMULATED_GPU_POLL U_PACING_APP_USE_MIN_FRAME_PERIOD U_PACING_APP_MIN_MARGIN_MS \
+        NOVR_TEST_FRAME_PROFILE NOVR_TEST_ALL_PRIMES NOVR_TERRAIN_PACK NOVR_NEAR_MATERIAL NOVR_TERRAIN_NORMALS NOVR_NORMAL_TRIAL NOVR_NORMAL_DESCENT NOVR_HIDDEN_AREA NOVR_DETAIL_FILTER NOVR_MATCH_ROUTE NOVR_SIMULATED_LOOK_DOWN NOVR_LOW_INLAND NOVR_INLAND_CLOSE U_PACING_APP_IMMEDIATE_WAIT_FRAME_RETURN U_PACING_APP_IMMEDIATE_WAIT_FRAME_RETURN_BELOW_REFRESH \
         U_PACING_APP_MIN_TIME_MS U_PACING_APP_ALIGN_PREDICTED_DISPLAY_TIME_TO_APP_PERIOD \
         NOVR_SIMULATED_EYE_SIZE NOVR_SIMULATED_MOTION NOVR_SIMULATED_WIDE_RIGHT NOVR_TEST_HORIZONTAL_SKY NOVR_MONO_CLOUDS NOVR_FIXED_CLOUDS NOVR_CLOUD_FULL_GRID NOVR_ALIGNED_DEPTH NOVR_CLOUD_RUNTIME NOVR_HISTORY_OVERCAST NOVR_PERF_OVERCAST NOVR_CLOUD_ADAPTIVE NOVR_TEST_INPUT_WAIT NOVR_TEST_TILES NOVR_TEST_ALL_TERRAIN NOVR_TERRAIN_SHADING NOVR_TERRAIN_DISTANCE NOVR_TERRAIN_MIPS NOVR_TERRAIN_BAKE NOVR_TERRAIN_CACHE NOVR_CACHE_RECOVERY NOVR_TERRAIN_CROSSING NOVR_BAKE_COMPACT NOVR_BAKE_BC1 NOVR_BAKE_LIVE NOVR_CPU_THREADS NOVR_TEST_SUBMISSION NOVR_SURFACE_SURVEY NOVR_CPU_CANVAS NOVR_TEST_PITCH_LINES NOVR_GPU_LOAD NOVR_TEST_CANVAS_POSE NOVR_TEST_EARLY_CANVAS NOVR_CPU_LOOP NOVR_TERRAIN_ORDER NOVR_LATE_TERRAIN NOVR_TERRAIN_RUNTIME NOVR_TEST_FULL_CLOUDS NOVR_PERF_REFERENCE \
-        NOVR_SCENERY_RUNTIME NOVR_SCENERY_SMALL NOVR_PERF_WATER NOVR_LOW_SEA NOVR_INLAND NOVR_TERRAIN_PLACEBO NOVR_DETAIL_SURVEY NOVR_STEREO_DETAIL NOVR_TREE_COSTS NOVR_TEST_CLOUD_SPACING NOVR_TEST_FAR_SUN NOVR_AMBIENT_COSTS NOVR_CLEAR_AIR NOVR_WORLD_COPY NOVR_PERF_AIRCRAFT NOVR_PANEL_PREPASS NOVR_EXPECT_NO_PANEL NOVR_COCKPIT_COVERAGE NOVR_COCKPIT_OCCLUSION NOVR_CLOUD_MASK_LIVE NOVR_CLOUD_MASK_DIRECT NOVR_REBUILD_LIVE NOVR_INTERLEAVE NOVR_CLOUD_SHARE NOVR_CLOUD_DIRECT NOVR_CLOUD_VOLUME NOVR_TERRAIN_PRIME NOVR_SOLAR_RUNTIME NOVR_WORLD_COSTS NOVR_GPU_TIMERS NOVR_GPU_CADENCE NOVR_GPU_COVERAGE NOVR_TREE_EARLY NOVR_SKIP_COCKPIT_DEPTH NOVR_PERF_GROUND NOVR_TEST_QUEUE_ONE NOVR_TEST_DXGI_ONE; do
+        NOVR_SCENERY_RUNTIME NOVR_SCENERY_SMALL NOVR_PERF_WATER NOVR_LOW_SEA NOVR_INLAND NOVR_TERRAIN_PLACEBO NOVR_DETAIL_SURVEY NOVR_STEREO_DETAIL NOVR_TREE_COSTS NOVR_TEST_CLOUD_SPACING NOVR_TEST_FAR_SUN NOVR_AMBIENT_COSTS NOVR_CLEAR_AIR NOVR_WORLD_COPY NOVR_PERF_AIRCRAFT NOVR_PANEL_PREPASS NOVR_EXPECT_NO_PANEL NOVR_COCKPIT_COVERAGE NOVR_COCKPIT_OCCLUSION NOVR_CLOUD_MASK_LIVE NOVR_CLOUD_MASK_DIRECT NOVR_REBUILD_LIVE NOVR_INTERLEAVE NOVR_CLOUD_SHARE NOVR_CLOUD_DIRECT NOVR_CLOUD_VOLUME NOVR_TERRAIN_PRIME NOVR_SOLAR_RUNTIME NOVR_WORLD_COSTS NOVR_WORLD_RANGES NOVR_LOD_RANGE NOVR_LOD_RUNTIME NOVR_INDEX_LOD NOVR_LOD_EDGE NOVR_DISTANT_LOD NOVR_GPU_TIMERS NOVR_GPU_CADENCE NOVR_GPU_COVERAGE NOVR_TREE_EARLY NOVR_SKIP_COCKPIT_DEPTH NOVR_PERF_GROUND NOVR_TEST_QUEUE_ONE NOVR_TEST_DXGI_ONE; do
         printf '%s=%s\n' "$knob" "${!knob:-default}"
     done > "$work/results/xr-policy.txt"
     if [[ -n ${NOVR_CLOUD_RUNTIME:-} ]]; then
         [[ ${NOVR_CLOUD_RUNTIME} =~ ^(active|restart|missing|loss|unsupported)$ && -z ${NOVR_REBUILD_LIVE:-} &&
            ( -z ${NOVR_PERF_SURVEY:-} || ( $NOVR_CLOUD_RUNTIME == active && $moving_cloud_survey == 1 &&
-             ( ${NOVR_SIMULATED_MOTION:-} == 1 || ${NOVR_PERF_SURVEY:-} == scenerytiles ) ) || ( $NOVR_CLOUD_RUNTIME == active && ${NOVR_PERF_SURVEY:-} =~ ^(terraindepth|solartiles|terrainfilter|terrainfar|terraincache|worldcopy|clearair|cloudquality)$ && ${NOVR_SIMULATED_MOTION:-0} != 1 ) ) &&
+             ( ${NOVR_SIMULATED_MOTION:-} == 1 || ${NOVR_PERF_SURVEY:-} == scenerytiles ) ) || ( $NOVR_CLOUD_RUNTIME == active && ${NOVR_PERF_SURVEY:-} =~ ^(xrmesh|terrainnormals|terraindepth|solartiles|terrainfilter|terrainfar|terraincache|worldcopy|clearair|cloudquality)$ && ${NOVR_SIMULATED_MOTION:-0} != 1 ) ) &&
            ( -z ${NOVR_TEST_CLOUD_SPACING:-} || ( $NOVR_CLOUD_RUNTIME == active && ${NOVR_SIMULATED_EYE_SIZE:-3036} == 3036 && ${NOVR_TEST_CLOUD_SPACING} =~ ^(30|40)$ ) ) ]] || exit 2
         if [[ $NOVR_CLOUD_RUNTIME != missing ]]; then
             native="$work/player/BepInEx/plugins/NOVR/CloudReplay.dll"
@@ -114,9 +172,13 @@ if [[ $NOVR_HUD_TEST_PROFILE == mission-perf && -n ${NOVR_MONADO_JSON:-} ]]; the
             sha256sum "$native" > "$work/results/rebuild-inputs.txt"
         fi
     fi
-    if [[ -n ${NOVR_TEST_URP_SCALE:-} || ${NOVR_WORLD_COPY:-} == 1 || ${NOVR_MONO_CLOUDS:-} == 1 || ${NOVR_TERRAIN_RUNTIME:-} == startup || ${NOVR_STEREO_DETAIL:-} == 1 || -n ${NOVR_CLOUD_RUNTIME:-} ]]; then
+    if [[ ${NOVR_TEST_FRAME_PROFILE:-0} == 1 || -n ${NOVR_TEST_URP_SCALE:-} || ${NOVR_WORLD_COPY:-} == 1 || ${NOVR_MONO_CLOUDS:-} == 1 || ${NOVR_TERRAIN_RUNTIME:-} == startup || ${NOVR_STEREO_DETAIL:-} == 1 || -n ${NOVR_CLOUD_RUNTIME:-} ]]; then
         mkdir -p "$work/player/BepInEx/config"
         {
+            if [[ ${NOVR_TEST_FRAME_PROFILE:-0} == 1 ]]; then
+                echo '[Diagnostics]'
+                echo 'Frame Profiling = true'
+            fi
             echo '[Performance]'
             if [[ -n ${NOVR_TEST_URP_SCALE:-} ]]; then echo "URP Render Scale = $NOVR_TEST_URP_SCALE"; fi
             if [[ ${NOVR_WORLD_COPY:-} == 1 ]]; then echo 'Experimental World Depth Copy = true'; fi
@@ -129,6 +191,11 @@ if [[ $NOVR_HUD_TEST_PROFILE == mission-perf && -n ${NOVR_MONADO_JSON:-} ]]; the
                 if [[ ${NOVR_CLOUD_FULL_GRID:-0} != 1 ]]; then echo 'Experimental Sparse Cloud Samples = true'; fi
             fi
             if [[ ${NOVR_TERRAIN_RUNTIME:-} == startup ]]; then echo 'Experimental Terrain Tiles = true'; fi
+            if [[ -n ${NOVR_LOD_RUNTIME:-} ]]; then
+                echo 'Experimental Distant Terrain Cache = true'
+                if [[ $NOVR_LOD_RUNTIME != off ]]; then echo 'Experimental Distant Terrain Geometry = true'; fi
+            fi
+            if [[ ${NOVR_TERRAIN_NORMALS:-0} == 1 ]]; then echo 'Experimental Terrain Normals = true'; fi
             if [[ ${NOVR_TERRAIN_PRIME:-0} == 1 ]]; then echo 'Experimental Terrain Depth = true'; fi
             if [[ -n ${NOVR_SOLAR_RUNTIME:-} ]]; then echo 'Experimental Solar Tiles = true'; fi
             if [[ ${NOVR_SCENERY_RUNTIME:-} == startup ]]; then echo 'Experimental Scenery Tiles = true'; fi
@@ -136,9 +203,31 @@ if [[ $NOVR_HUD_TEST_PROFILE == mission-perf && -n ${NOVR_MONADO_JSON:-} ]]; the
             if [[ ${NOVR_STEREO_DETAIL:-} == 1 ]]; then echo 'Stereo Vegetation = true'; fi
         } > "$work/player/BepInEx/config/deltawing.novr.cfg"
     fi
-    if [[ ${NOVR_PERF_SURVEY:-} == cloudrebuild || ${NOVR_PERF_SURVEY:-} == optimizedbreakdown || -n ${NOVR_REBUILD_LIVE:-} ]]; then
+    if [[ ${NOVR_PERF_SURVEY:-} == cloudrebuild || ${NOVR_PERF_SURVEY:-} == optimizedbreakdown || -n ${NOVR_REBUILD_LIVE:-} || ${NOVR_GPU_STOCK:-0} == 1 ]]; then
         cp "${NOVR_REBUILD_DLL:?Build the cloud replay module first}" "$work/player/CloudReplay.dll"
         sha256sum "$work/player/CloudReplay.dll" > "$work/results/rebuild-inputs.txt"
+    fi
+    if [[ ${NOVR_PERF_SURVEY:-} == stereopreview ]]; then
+        [[ -z ${NOVR_LOD_RUNTIME:-} && -z ${NOVR_TERRAIN_RUNTIME:-} && -z ${NOVR_CLOUD_RUNTIME:-} &&
+           ${NOVR_STEREO_DETAIL:-} == 1 && ${NOVR_SIMULATED_MOTION:-0} == 0 && ${NOVR_INLAND:-} == 1 ]] || exit 2
+        lod="$work/player/BepInEx/plugins/NOVR/TerrainLod.dll"
+        cp "${NOVR_LOD_DLL:?Build the terrain simplifier first}" "$lod"
+        sha256sum "$lod" > "$work/results/lod-inputs.txt"
+    elif [[ -n ${NOVR_LOD_RUNTIME:-} ]]; then
+        [[ $NOVR_LOD_RUNTIME =~ ^(active|missing|off)$ && ${NOVR_TERRAIN_RUNTIME:-} == startup &&
+            ${NOVR_TERRAIN_CACHE:-} == active && ${NOVR_LATE_TERRAIN:-} == 1 &&
+            -z ${NOVR_TERRAIN_PACK:-} && -z ${NOVR_DISTANT_LOD:-} && -z ${NOVR_WORLD_RANGES:-} ]] || exit 2
+        if [[ $NOVR_LOD_RUNTIME != missing ]]; then
+            lod="$work/player/BepInEx/plugins/NOVR/TerrainLod.dll"
+            cp "${NOVR_LOD_DLL:?Build the terrain simplifier first}" "$lod"
+            sha256sum "$lod" > "$work/results/lod-inputs.txt"
+        fi
+    fi
+    if [[ ${NOVR_WORLD_RANGES:-} == lod || -n ${NOVR_DISTANT_LOD:-} ]]; then
+        [[ -z ${NOVR_TERRAIN_PACK:-} && ( ${NOVR_WORLD_COSTS:-} == combined ||
+            ( -z ${NOVR_WORLD_COSTS:-} && ${NOVR_DISTANT_LOD:-} =~ ^(active|control|tracking|verify)$ ) ) ]] || exit 2
+        cp "${NOVR_LOD_DLL:?Build the terrain simplifier first}" "$work/player/TerrainLod.dll"
+        sha256sum "$work/player/TerrainLod.dll" > "$work/results/lod-inputs.txt"
     fi
     export NOVR_PERF_XR=1
     export NOVR_PERF_STEREO=0
@@ -169,6 +258,15 @@ library = manifest.parent / json.loads(manifest.read_text())["runtime"]["library
 print(hashlib.sha256(library.read_bytes()).hexdigest(), library.name)
 PY
     cp -rL "$NOVR_PROTON_FILES/share/default_pfx" "$work/prefix"
+    dxvk_cache="$work/prefix/drive_c/users/steamuser/AppData/Local/dxvk"
+    if [[ -n ${NOVR_DXVK_SEED:-} ]]; then
+        [[ $NOVR_DXVK_SEED =~ ^[a-zA-Z0-9]{8}$ ]] || exit 2
+        seed="$(dirname "$work")/novr-hud-unity.$NOVR_DXVK_SEED/results"
+        [[ $(cat "$seed/exit-code.txt") == 0 ]] || exit 2
+        mkdir -p "$dxvk_cache"
+        cp "$seed/dxvk-cache/"*.dxvk.{bin,lut} "$dxvk_cache/"
+        sha256sum "$dxvk_cache/"*.dxvk.{bin,lut} > "$work/results/dxvk-inputs.txt"
+    fi
     # Standalone Proton skips VR initialization without an OpenVR installation.
     # Supply the null compositor's Vulkan requirements only in this disposable prefix.
     gpu=$(lspci -Dn | awk '$2 ~ /^03(00|02):/ {print $3}')
@@ -225,6 +323,11 @@ if [[ $NOVR_PERF_XR == 1 ]]; then
     player=("$NOVR_PROTON_FILES/bin/wine")
     export XDG_CONFIG_HOME="$NOVR_TEST_WORK/xr-config" SIMULATED_ENABLE=1 XRT_COMPOSITOR_NULL=1
     export XRT_METRICS_FILE="$NOVR_TEST_WORK/results/monado.pb"
+    if [[ ${NOVR_RAM_METRICS:-0} == 1 ]]; then
+        [[ $(stat -f -c %T /dev/shm) == tmpfs ]] || exit 2
+        XRT_METRICS_FILE=$(mktemp /dev/shm/novr-metrics.XXXXXXXX) || exit 2
+        printf '%s\n' "$XRT_METRICS_FILE" > "$NOVR_TEST_WORK/results/metrics-ram-path.txt"
+    fi
     export XRT_METRICS_EARLY_FLUSH=1
     python3 -c "import time; print(time.time_ns()-time.monotonic_ns())" > "$NOVR_TEST_WORK/results/clock-offset-ns.txt"
     unset XR_RUNTIME_JSON
@@ -237,13 +340,37 @@ fi
 if [[ ${NOVR_CPU_THREADS:-0} == 1 ]]; then
     player=(python3 "$NOVR_THREAD_PROBE" "${player[@]}")
 fi
+if [[ -n ${NOVR_QUEUE_LAYER:-} && $NOVR_PERF_XR == 1 ]]; then
+    export VK_ADD_LAYER_PATH="$NOVR_QUEUE_LAYER" VK_INSTANCE_LAYERS=VK_LAYER_NOVR_queue
+    export NOVR_QUEUE_DIR="$NOVR_TEST_WORK/results"
+fi
+game_args=(NuclearOption.exe -screen-fullscreen 0 -screen-width "$NOVR_WINDOW_WIDTH" -screen-height "$NOVR_WINDOW_HEIGHT"
+    "$api" -logFile "Z:$NOVR_TEST_WORK/results/Player.log")
+if [[ -n ${NOVR_JOB_WORKERS:-} ]]; then
+    game_args+=(-job-worker-count "$NOVR_JOB_WORKERS")
+fi
+if [[ -n ${NOVR_NGFX:-} && $NOVR_PERF_XR == 1 ]]; then
+    export NV_AGORA_FORCE_BREAKPAD=-1 DXVK_DEBUG=markers
+    export DXVK_CONFIG="$DXVK_CONFIG; dxvk.enableDebugUtils = True"
+    mkdir -p "$NOVR_TEST_WORK/results/ngfx"
+    player=("$NOVR_NGFX" --activity="GPU Trace Profiler" --exe="${player[0]}" --dir="$PWD"
+        --output-dir="$NOVR_TEST_WORK/results/ngfx" --start-after-submits="${NOVR_NGFX_SUBMITS:-32000}"
+        --max-duration-ms=150 --limit-to-submits=100 --collect-screenshot=0 --disable-collect-shader-pipelines
+        --architecture=Ada --metric-set-name="Throughput Metrics"
+        --set-gpu-clocks=unaltered --auto-export --trace-timeout=90 --verbose
+        --args="${game_args[*]}")
+else
+    player+=("${game_args[@]}")
+fi
 python3 "$NOVR_PLAYER_GUARD" timeout --kill-after=5s "$NOVR_TEST_TIMEOUT" env \
     WINEPREFIX="$NOVR_TEST_WORK/prefix" WINEDLLOVERRIDES="$overrides" WINEDEBUG="${NOVR_WINE_LOG:--all}" \
     NOVR_HUD_RENDER_TEST="Z:$NOVR_TEST_WORK/results" SteamAppId=2168680 SteamGameId=2168680 \
-    "${player[@]}" NuclearOption.exe -screen-fullscreen 0 -screen-width "$NOVR_WINDOW_WIDTH" -screen-height "$NOVR_WINDOW_HEIGHT" \
-    "$api" -logFile "Z:$NOVR_TEST_WORK/results/Player.log" \
+    "${player[@]}" \
     > "$NOVR_TEST_WORK/results/wine.log" 2>&1
 code=$?
+if [[ $NOVR_PERF_XR == 1 && ${NOVR_RAM_METRICS:-0} == 1 ]]; then
+    mv -- "$XRT_METRICS_FILE" "$NOVR_TEST_WORK/results/monado.pb" || exit 2
+fi
 printf '%s\n' "$code" > "$NOVR_TEST_WORK/results/exit-code.txt"
 exit "$code"
 PLAYER
@@ -293,6 +420,12 @@ if [[ -f "$work/results/interrupted.txt" ]]; then cat "$work/results/interrupted
 if [[ -f "$work/results/exit-code.txt" ]]; then
     read -r code < "$work/results/exit-code.txt"
 fi
+if [[ -d "$work/results/ngfx" ]]; then
+    # ngfx ends the player on export, before normal delivery files are written.
+    [[ $code == 0 ]] || exit "$code"
+    python3 "$repo/tools/HudCueChecks/ngfx-report.py" "$work/results"
+    exit 0
+fi
 if [[ ${NOVR_CPU_THREADS:-0} == 1 && $code == 0 ]]; then
     grep -q ',UnityGfxDeviceW,' "$work/results/thread-times.csv" || {
         echo "No render worker CPU data. Check the thread probe in wine.log." >&2
@@ -302,7 +435,17 @@ fi
 if [[ ${NOVR_GPU_LOAD:-0} == 1 && $code == 0 ]]; then
     python3 "$repo/tools/HudCueChecks/gpu-load.py" "$work/results"
 fi
+if [[ ${NOVR_TEST_FRAME_PROFILE:-0} == 1 && $code == 0 ]]; then
+    grep -Eq '\[NOVR.Perf\].*D3D11 cockpit L/R=[1-9][0-9]*/[1-9][0-9]*, .*interval down=' "$work/results/Player.log" || {
+        echo "Missing cockpit profiling window with both eye views." >&2
+        exit 1
+    }
+fi
 if [[ -f "$work/results/result.txt" ]]; then
+    if [[ ${NOVR_CAPTURE_DXVK:-0} == 1 && $code == 0 && $NOVR_PERF_XR == 1 ]]; then
+        mkdir "$work/results/dxvk-cache"
+        cp "$dxvk_cache/"*.dxvk.{bin,lut} "$work/results/dxvk-cache/"
+    fi
     # Keep every capture and log. Only discard runtime files created in this
     # invocation, and only once the isolated Wine player has reported exit.
     if [[ -f "$work/results/exit-code.txt" && ${NOVR_KEEP_TEST_RUNTIME:-0} != 1 ]]; then

@@ -17,12 +17,18 @@ internal sealed partial class HudRenderTest
     private sealed class WorldPair : ScriptableRenderPass
     {
         internal readonly RenderTexture[] Color = new RenderTexture[2], Depth = new RenderTexture[2];
+        internal readonly RenderTexture[] Normal = new RenderTexture[2];
+        internal bool DepthSurvey;
+        internal readonly RenderTexture[] Mask = new RenderTexture[2];
+        internal Func<RenderGraph,TextureHandle,int,TextureHandle>? MaskPass;
+        internal int AmbientEyes;
+        internal readonly Matrix4x4[] Projections = new Matrix4x4[2];
         internal int Frame, Eyes;
         internal WorldPair() => renderPassEvent = RenderPassEvent.AfterRenderingOpaques;
 
         private sealed class PairData
         {
-            internal TextureHandle Color, Depth;
+            internal TextureHandle Color, Depth, Normal, Ambient, Mask;
             internal int Eye;
         }
 
@@ -37,19 +43,56 @@ internal sealed partial class HudRenderTest
             var camera = context.Get<UniversalCameraData>();
             if (camera.camera != APIBus.MainCamera || !camera.xr.enabled || camera.xr.singlePassEnabled) return;
             var resources = context.Get<UniversalResourceData>();
+            var mask = MaskPass?.Invoke(graph,resources.cameraDepthTexture,camera.xr.multipassId) ?? default;
             using var builder = graph.AddUnsafePass<PairData>("Capture opaque world", out var data);
             data.Eye = camera.xr.multipassId;
-            data.Color = resources.activeColorTexture;
             data.Depth = resources.cameraDepthTexture;
-            builder.UseTexture(data.Color);
+            if (DepthSurvey)
+            {
+                data.Mask = mask;
+                builder.UseTexture(mask);
+                Projections[data.Eye] = GL.GetGPUProjectionMatrix(camera.GetProjectionMatrix(), true);
+                data.Ambient = resources.ssaoTexture;
+                if (data.Ambient.IsValid()) builder.UseTexture(data.Ambient);
+            }
+            else
+            {
+                data.Color = resources.activeColorTexture;
+                builder.UseTexture(data.Color);
+            }
             builder.UseTexture(data.Depth);
+            if (Normal[data.Eye] != null)
+            {
+                data.Normal = resources.cameraNormalsTexture;
+                builder.UseTexture(data.Normal);
+            }
             builder.AllowPassCulling(false);
             builder.SetRenderFunc((PairData p, UnsafeGraphContext c) =>
             {
-                RTHandle color = p.Color, depth = p.Depth;
+                RTHandle depth = p.Depth;
                 var cmd = CommandBufferHelpers.GetNativeCommandBuffer(c.cmd);
-                cmd.Blit(color.rt,Color[p.Eye]);
+                if (!DepthSurvey)
+                {
+                    RTHandle color = p.Color;
+                    cmd.Blit(color.rt,Color[p.Eye]);
+                }
+                else if (p.Ambient.IsValid())
+                {
+                    RTHandle ambient = p.Ambient;
+                    cmd.Blit(ambient.rt,Color[p.Eye]);
+                    AmbientEyes |= 1 << p.Eye;
+                }
                 cmd.Blit(depth.rt,Depth[p.Eye]);
+                if (DepthSurvey)
+                {
+                    RTHandle coverage = p.Mask;
+                    cmd.Blit(coverage.rt,Mask[p.Eye]);
+                }
+                if (Normal[p.Eye] != null)
+                {
+                    RTHandle normal = p.Normal;
+                    cmd.Blit(normal.rt,Normal[p.Eye]);
+                }
                 Eyes |= 1 << p.Eye;
             });
         }

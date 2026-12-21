@@ -16,6 +16,7 @@ internal static class TerrainPartition
     {
         internal readonly byte[] Vertices;
         internal readonly ushort[] Indices;
+        internal Tile? Reduced;
         internal Tile(byte[] vertices, ushort[] indices)
         {
             Vertices = vertices;

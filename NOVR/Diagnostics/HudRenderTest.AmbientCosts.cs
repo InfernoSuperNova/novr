@@ -11,6 +11,31 @@ namespace NOVR.Diagnostics;
 
 internal sealed partial class HudRenderTest
 {
+    private IEnumerator AmbientBlur(Camera main, BenchmarkTargetProbe probe, int width, int height)
+    {
+        var renderer = main.GetUniversalAdditionalCameraData().scriptableRenderer;
+        var features = (List<ScriptableRendererFeature>)AccessTools.Property(typeof(ScriptableRenderer), "rendererFeatures")
+            .GetValue(renderer);
+        var ao = features.Find(f => f is ScreenSpaceAmbientOcclusion && f.isActive);
+        if (!ao) { _surveyFailure = "Missing active SSAO"; yield break; }
+        var settings = AccessTools.Field(ao.GetType(), "m_Settings").GetValue(ao);
+        using (var log = File.CreateText(Path.Combine(_output, "ao-settings.txt")))
+            foreach (var field in AccessTools.GetDeclaredFields(settings.GetType()))
+                if (!field.IsStatic) log.WriteLine($"{field.Name}={field.GetValue(settings)}");
+        var blur = AccessTools.Field(settings.GetType(), "BlurQuality");
+        var original = blur.GetValue(settings);
+        var medium = Enum.Parse(blur.FieldType, "Medium");
+        if (original.ToString() != "High") { _surveyFailure = "Unexpected SSAO blur"; yield break; }
+        try
+        {
+            yield return CompareViews(probe, width, height, "aoblur",
+                use => blur.SetValue(settings, use ? medium : original),
+                use => ao.isActive && Equals(blur.GetValue(settings), use ? medium : original) &&
+                       !VrCamera.ClearAirOcclusionPatch.SkippingThisFrame);
+        }
+        finally { blur.SetValue(settings, original); }
+    }
+
     private IEnumerator CheckClearAir(Camera camera, bool ground)
     {
         var end = new WaitForEndOfFrame();

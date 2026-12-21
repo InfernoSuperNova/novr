@@ -15,7 +15,7 @@ namespace NOVR.VrCamera;
 
 // Only the validated 4x4 Inverno layout. Source meshes use
 // UV0 = .5 - localXZ / 40960. Lighting stays in the per-eye Lit pass.
-internal sealed class TerrainColourCache : IDisposable
+internal sealed partial class TerrainColourCache : IDisposable
 {
     private const int Side = 2048, Levels = 12;
     private readonly List<(TerrainTileSet tiles, Material source, int crc, Material far)> _groups = new();
@@ -23,6 +23,54 @@ internal sealed class TerrainColourCache : IDisposable
     private readonly List<(MeshRenderer renderer, Material near, Material far)> _tiles = new();
     private IEnumerator? _build;
     private int _nextUpdate;
+    private bool _previewFar;
+    private bool _hasLods, _usingLods;
+    internal int ReducedTiles { get; private set; }
+    internal int LodSwitches { get; private set; }
+
+    internal bool VerifyLods(Camera camera, bool built, bool active)
+    {
+        if (_hasLods != built || _usingLods != active || _tiles.Count != 558) return false;
+        var eye = camera.transform.position;
+        int count = 0;
+        foreach (var (r,_,_) in _tiles)
+        {
+            if (r.GetComponent<MeshFilter>().sharedMesh.lodCount != (built ? 2 : 1)) return false;
+            if (!built) continue;
+            bool low = r.forceMeshLod == 1;
+            if (!low && r.forceMeshLod != 0) return false;
+            if (active && (low ? r.bounds.SqrDistance(eye) < TerrainLod.NearSquared :
+                r.bounds.SqrDistance(eye) > TerrainLod.FarSquared)) return false;
+            if (low) count++;
+        }
+        return count == ReducedTiles && (active ? count > 0 && count < 558 : count == 0);
+    }
+
+    internal IEnumerable<Material> SurveySources()
+    {
+        foreach (var group in _groups) yield return group.source;
+    }
+
+    internal void PreviewFarForSurvey(bool enabled)
+    {
+        _previewFar = enabled;
+        _nextUpdate = 0;
+    }
+
+    internal bool VerifySurveyMaterials(bool preview)
+    {
+        int farCount = 0;
+        foreach (var (renderer, near, far) in _tiles)
+        {
+            var material = renderer.sharedMaterial;
+            if (material == far) farCount++;
+            else if (material != near) return false;
+        }
+        return farCount == FarCount && (farCount == _tiles.Count) == preview;
+    }
+
+    private readonly Dictionary<Material,TerrainNormals> _normals = new();
+    internal bool UsingNormals { get; private set; }
     private bool _prime;
     internal bool Ready { get; private set; }
     internal bool Encoding { get; private set; }
@@ -31,6 +79,7 @@ internal sealed class TerrainColourCache : IDisposable
     internal int FarCount { get; private set; }
     internal int Switches { get; private set; }
     internal Action<MeshRenderer,Material,Material>? OnSwitch;
+    internal Action<MeshRenderer,float>? OnDistance;
     internal double PeakMs { get; private set; }
     internal double BuildMs { get; private set; }
     internal int OccupiedMin { get; private set; } = 4096;
@@ -38,6 +87,9 @@ internal sealed class TerrainColourCache : IDisposable
 
     internal void Add(TerrainTileSet tiles)
     {
+        if (_groups.Count != 0 && _hasLods != tiles.HasLods)
+            throw new InvalidOperationException("Mixed terrain LOD layout");
+        _hasLods = tiles.HasLods;
         var source = tiles.LateMaterial;
         if (!source || source!.FindPass("Universal 2D") < 0 || tiles.Original.HasPropertyBlock())
             throw new InvalidOperationException("Unsupported terrain colour pass");
@@ -68,29 +120,53 @@ internal sealed class TerrainColourCache : IDisposable
         if (!prime || !enabled || !camera) Depth.Clear();
         if (!enabled || !camera)
         {
-            if (FarCount != 0) Restore();
+            if (FarCount != 0 || UsingNormals || _usingLods) Restore();
             _nextUpdate = 0;
             return;
         }
         // A toggle needs one immediate refresh. If every tile is far away,
         // keep the normal cadence rather than scanning all 558 each frame.
-        if (Time.frameCount < _nextUpdate && _prime == prime) return;
+        // Preserve contact shadows near the terrain, including steep slopes beside the eye.
+        // Check before the tile refresh throttle and leave a dead band for low flight.
+        var eye = camera!.transform.position;
+        bool simplify = ModConfiguration.Instance.SimplifyTerrainNormals.Value &&
+            !Physics.CheckSphere(eye, UsingNormals ? 80f : 100f, 1 << 6, QueryTriggerInteraction.Ignore);
+        bool lod = _hasLods && ModConfiguration.Instance.DistantTerrainLod.Value;
+        if (Time.frameCount < _nextUpdate && _prime == prime && simplify == UsingNormals && lod == _usingLods) return;
+        if (simplify && _normals.Count == 0)
+        {
+            foreach (var (_,near,_,far) in _groups)
+                _normals.Add(near,new TerrainNormals(near,far));
+        }
+        bool changing = simplify != UsingNormals;
+        UsingNormals = simplify;
         _prime = prime;
         Depth.Clear();
         bool first = _nextUpdate == 0;
         _nextUpdate = Time.frameCount + 10;
-        var eye = camera!.transform.position;
         foreach (var (r,near,far) in _tiles)
         {
             var current = r.sharedMaterial;
-            if (current != near && current != far)
+            var materials = simplify || changing ? _normals[near] : null;
+            if (current != near && current != far && (materials == null || current != materials.Split[0]))
                 throw new InvalidOperationException("Terrain material changed");
-            float threshold = first || current == far ? 10000 : 10500;
-            bool distant = r.bounds.SqrDistance(eye) >= threshold*threshold;
-            if (prime && !distant) Depth.Add(r,near);
-            if (distant == (current == far)) continue;
-            var next = distant ? far : near;
-            r.sharedMaterial = next;
+            float threshold = (_rangeTrial ? 2000f : 10000f) + (first || current == far ? 0 : 500);
+            float distanceSquared = r.bounds.SqrDistance(eye);
+            OnDistance?.Invoke(r, distanceSquared);
+            if (lod && TerrainLod.Update(r, distanceSquared, !_usingLods))
+            {
+                ReducedTiles += r.forceMeshLod == 1 ? 1 : -1;
+                if (_usingLods) LodSwitches++;
+            }
+            else if (!lod && _usingLods) r.forceMeshLod = 0;
+            bool distant = _previewFar || distanceSquared >= threshold*threshold;
+            var detailed = simplify ? materials!.Split[0] : near;
+            if (prime && !distant) Depth.Add(r,detailed);
+            var next = distant ? far : detailed;
+            if (current == next) continue;
+            if (materials == null) r.sharedMaterial = next;
+            else r.sharedMaterials = distant ? materials.Far : simplify ? materials.Split : materials.Near;
+            if (!distant && current != far) continue;
             FarCount += distant ? 1 : -1;
             if (!first)
             {
@@ -98,6 +174,8 @@ internal sealed class TerrainColourCache : IDisposable
                 OnSwitch?.Invoke(r,current,next);
             }
         }
+        _usingLods = lod;
+        if (!lod) ReducedTiles = 0;
         if (Depth.Count > 0) TerrainDepth.Active = Depth;
     }
 
@@ -206,7 +284,21 @@ internal sealed class TerrainColourCache : IDisposable
     private void Restore()
     {
         foreach (var (r,near,far) in _tiles)
-            if (r && far && r.sharedMaterial == far) r.sharedMaterial = near;
+        {
+            if (!r) continue;
+            if (_hasLods) r.forceMeshLod = 0;
+            var current = r.sharedMaterial;
+            if (_normals.TryGetValue(near,out var materials))
+            {
+                if (current == far || current == materials.Split[0]) r.sharedMaterials = materials.Near;
+                // Late Terrain can replace slot zero before the cache is disposed.
+                else if (current && current != near) r.sharedMaterials = new[]{ current };
+            }
+            else if (far && current == far) r.sharedMaterial = near;
+        }
+        _usingLods = false;
+        ReducedTiles = 0;
+        UsingNormals = false;
         FarCount = 0;
     }
 
@@ -215,6 +307,8 @@ internal sealed class TerrainColourCache : IDisposable
         Depth.Clear();
         (_build as IDisposable)?.Dispose();
         Restore();
+        foreach (var materials in _normals.Values) materials.Dispose();
+        _normals.Clear();
         foreach (var group in _groups) if (group.far) Object.Destroy(group.far);
         foreach (var map in _textures) Object.Destroy(map);
         _groups.Clear();

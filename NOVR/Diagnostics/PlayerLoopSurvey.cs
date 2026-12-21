@@ -12,7 +12,8 @@ internal sealed class PlayerLoopSurvey : IDisposable
 {
     private readonly PlayerLoopSystem _prior;
     private readonly List<string> _labels = new() { "Boundary", "BeforeRenderCallbacks" };
-    private readonly (long time, int label)[] _events = new (long,int)[262144];
+    private readonly (long time, int label)[] _events = new (long,int)[
+        Environment.GetEnvironmentVariable("NOVR_SUSTAINED") == "1" ? 1310720 : 262144];
     private int _count;
     private bool _active;
 

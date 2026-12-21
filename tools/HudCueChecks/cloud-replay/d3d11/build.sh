@@ -6,6 +6,10 @@ mkdir -p "$out"
 out=$(realpath "$out")
 export ZIG_LOCAL_CACHE_DIR="$out/local" ZIG_GLOBAL_CACHE_DIR="$out/global"
 cc=(zig cc -target x86_64-windows-gnu -O2)
+if [[ ${NOVR_GPU_STOCK:-0} == 1 ]]; then
+    "${cc[@]}" -DNOVR_TIMERS_ONLY -shared "$src/replay.c" -o "$out/CloudReplay.dll"
+    exit 0
+fi
 # Keep compiler tooling and Wine state outside the player and its prefix.
 tools="$out/compiler"
 mkdir -p "$tools"

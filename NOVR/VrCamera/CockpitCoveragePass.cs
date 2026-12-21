@@ -13,6 +13,10 @@ namespace NOVR.VrCamera;
 internal sealed class CockpitCoveragePass : ScriptableRenderPass
 {
     internal static readonly CockpitCoveragePass Instance = new();
+    // The Vortex's main cockpit mesh is on layer 14. Masking just its
+    // layer 3 canopy frame cost more than the world shading it saved.
+    internal static bool Enabled => ModConfiguration.Instance.CockpitCoverage.Value &&
+                                    Core.CurrentAircraftId != "SmallFighter1";
     private ScriptableRenderContext _context;
     private int _frame, _eyes;
     private bool _reported;
@@ -39,6 +43,10 @@ internal sealed class CockpitCoveragePass : ScriptableRenderPass
     }
 
     internal static System.Action<RenderGraph, Coverage, RendererListParams>? Diagnostic;
+    internal static int? DiagnosticLayerMask;
+    // Layer 14 depth covered samples visible through cockpit seams on COIN.
+    // Restrict only the early depth pass. The real cockpit still draws both layers.
+    private const int Interior = 1 << 3;
 
     internal sealed class Coverage
     {
@@ -70,12 +78,13 @@ internal sealed class CockpitCoveragePass : ScriptableRenderPass
         Status = "depth target";
         var depth = frameData.Get<UniversalResourceData>().activeDepthTexture;
         if (!depth.IsValid()) return;
-        culling.cullingMask = (uint)cockpit!.cullingMask;
+        int mask = cockpit!.cullingMask & (DiagnosticLayerMask ?? Interior);
+        culling.cullingMask = (uint)mask;
         culling.cullingOptions &= ~(CullingOptions.ShadowCasters | CullingOptions.NeedsLighting);
         var visible = _context.Cull(ref culling);
         var drawing = new DrawingSettings(new ShaderTagId("DepthOnly"),
             new SortingSettings(cockpit) { criteria = SortingCriteria.CommonOpaque }) { enableInstancing = true };
-        var filter = new FilteringSettings(RenderQueueRange.opaque, cockpit.cullingMask);
+        var filter = new FilteringSettings(RenderQueueRange.opaque, mask);
         var parameters = new RendererListParams(visible, drawing, filter);
         var list = graph.CreateRendererList(parameters);
         using var builder = graph.AddRasterRenderPass<Coverage>("NOVR Cockpit Coverage", out var p);

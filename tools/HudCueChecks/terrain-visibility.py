@@ -93,11 +93,63 @@ def analyze(root,pad):
             print(f'additional rejection {stats[:,5].sum()/stats[:,3].sum():.2%}')
 
 
+
+def depth_fit(depth, vp, a, b, boxes):
+    # Reproject a grid of non-cockpit samples using clip W as forward metres.
+    h,w = depth.shape
+    y,x = np.mgrid[8:h:24,8:w:24]
+    distance = b/(depth[y,x]+a)
+    ok = (distance>100) & (distance<74000) & (depth[y,x]>0)
+    if ok.sum()<500:
+        raise ValueError('Insufficient world samples')
+    clip = np.stack([2*(x+.5)/w-1,2*(y+.5)/h-1,np.ones_like(y)],-1)*distance[:,:,None]
+    rows = vp[[0,1,3]]
+    points = (clip[ok]-rows[:,3]) @ np.linalg.inv(rows[:,:3]).T
+    inside = np.zeros(len(points),bool)
+    for lo,hi in zip(boxes['lo'],boxes['hi']):
+        inside |= ((points>=lo-3)&(points<=hi+3)).all(axis=1)
+    return inside.mean()
+
+
+def settled_eye(path, pad):
+    with path.with_suffix('.bin').open('rb') as stream:
+        w,h = map(int,np.fromfile(stream,'<u4',2))
+        depth = np.fromfile(stream,'<f4',w*h).reshape(h,w)
+    with path.open('rb') as stream:
+        a,b = map(float,np.fromfile(stream,'<f4',2))
+        vp = np.fromfile(stream,'<f4',16).astype(float).reshape(4,4)
+        boxes = np.fromfile(stream,[('id','<i4'),('triangles','<i4'),('lo','<f4',3),('hi','<f4',3)])
+    if (not 0<a<.01 or not b>0 or not np.isfinite(depth).all()
+            or depth.min()<0 or depth.max()>1 or len(set(boxes['id']))!=len(boxes)
+            or (boxes['lo']>boxes['hi']).any() or (boxes['triangles']<=0).any()):
+        raise ValueError(f'Invalid projection, depth or bounds in {path}')
+    fit = depth_fit(depth,vp,a,b,boxes)
+    if fit<.9 or depth_fit(depth[::-1],vp,a,b,boxes)>fit-.2:
+        raise ValueError(f'Ambiguous world depth orientation in {path}')
+    inside,hidden = test(vp,b/(1+a),b/a,boxes,depth,pad)
+    counts = dict(zip(boxes['id'][inside],boxes['triangles'][inside]))
+    return counts,set(boxes['id'][hidden]),fit
+
+
+def settled(root,pad):
+    for view in ('side','bank','level'):
+        (left,lh,lf),(right,rh,rf) = [
+            settled_eye(root/f'{view}-lite2-{eye}.bounds',pad) for eye in range(2)]
+        if any(left[k]!=right[k] for k in left.keys() & right.keys()):
+            raise ValueError('Stereo index counts disagree')
+        shared = lh & rh
+        total = sum(left.values())+sum(right.values())
+        skipped = sum(left[k]+right[k] for k in shared)
+        print(f'{view} depth fit {lf:.2%}/{rf:.2%}, hidden both {len(shared)}, '
+              f'stereo triangles {skipped}/{total} ({skipped/total:.2%})')
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('results',type=Path)
     parser.add_argument('--pad',type=int,default=2)
+    parser.add_argument('--settled',action='store_true',help='Use shared-index terrainnormals LOD captures')
     args=parser.parse_args()
     if args.pad<0:
         parser.error('Negative guard band')
-    analyze(args.results,args.pad)
+    (settled if args.settled else analyze)(args.results,args.pad)

@@ -50,6 +50,7 @@ public sealed class XrPerformanceController : MonoBehaviour
         QualitySettings.activeQualityLevelChanged -= HandleQualityLevelChanged;
         RestoreUrpAssetDefaults();
         RestoreAllTargetCameras();
+        _profile = null;
         _cameraRoles.Clear();
         UnsubscribeConfigEvents();
     }
@@ -99,7 +100,8 @@ public sealed class XrPerformanceController : MonoBehaviour
 
     // unscaledDeltaTime describes the previous frame. Group by the previous
     // render decision to compare frame pacing with and without the video pass.
-    private Diagnostics.FrameProfile? _profile;
+    private Diagnostics.CockpitFrameProfile? _profile;
+    internal static Diagnostics.CockpitFrameProfile? ActiveProfile => _instance?._profile;
     private int _frame = -1;
     private bool _videoScheduled;
     private float _videoTime, _otherTime;
@@ -113,14 +115,12 @@ public sealed class XrPerformanceController : MonoBehaviour
             _videoScheduled |= scheduleVideo;
             return;
         }
-        if (frame != _frame + 1 || ModConfiguration.Instance?.FrameProfiling.Value != true)
+        if (ModConfiguration.Instance?.FrameProfiling.Value != true)
             _profile = null;
+        else if (_profile == null || frame != _frame + 1)
+            _profile = new Diagnostics.CockpitFrameProfile();
         else
-        {
-            _profile ??= new Diagnostics.FrameProfile(gpuTails: true);
-            if (_profile.Record(Time.unscaledDeltaTime * 1000.0))
-                Debug.Log($"[NOVR.Perf] {_profile.Report()}");
-        }
+            _profile.FinishFrame(_frame, Time.unscaledDeltaTime * 1000.0);
         if (frame == _frame + 1)
         {
             if (_videoScheduled)

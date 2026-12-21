@@ -157,7 +157,7 @@ internal sealed partial class HudRenderTest
         }
     }
 
-    private void SaveEye(XRDisplaySubsystem display, int eye, string mode)
+    private void SaveEye(XRDisplaySubsystem display, int eye, string mode, RectInt? crop = null)
     {
         var source = display.GetRenderTextureForRenderPass(eye);
         if (source == null)
@@ -167,12 +167,13 @@ internal sealed partial class HudRenderTest
         }
         var previous = RenderTexture.active;
         var target = RenderTexture.GetTemporary(source.width, source.height, 0, RenderTextureFormat.ARGB32);
-        var pixels = new Texture2D(source.width, source.height, TextureFormat.RGB24, false);
+        var area = crop ?? new RectInt(0,0,source.width,source.height);
+        var pixels = new Texture2D(area.width, area.height, TextureFormat.RGB24, false);
         try
         {
             Graphics.Blit(source, target);
             RenderTexture.active = target;
-            pixels.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0, false);
+            pixels.ReadPixels(new Rect(area.x,area.y,area.width,area.height), 0, 0, false);
             File.WriteAllBytes(Path.Combine(_output, $"{mode}-eye{eye}-{Guid.NewGuid():N}.png"), pixels.EncodeToPNG());
         }
         finally

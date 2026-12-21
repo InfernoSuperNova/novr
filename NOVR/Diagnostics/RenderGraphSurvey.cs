@@ -32,6 +32,32 @@ internal sealed class RenderGraphSurvey : IDisposable
             $"aa={data.antialiasing} near={camera.nearClipPlane} far={camera.farClipPlane}");
     }
 
+    private static void AmbientTextures(RenderGraph graph, object pass)
+    {
+        var payload = AccessTools.Field(pass.GetType(), "data")?.GetValue(pass)
+                      ?? AccessTools.Field(pass.GetType(), "m_PassData")?.GetValue(pass);
+        if (payload == null)
+        {
+            _log?.WriteLine($"Missing SSAO payload {pass.GetType()}");
+            return;
+        }
+        void Texture(string field, TextureHandle handle)
+        {
+            if (!handle.IsValid()) return;
+            var desc = graph.GetTextureDesc(handle);
+            _log?.WriteLine($"AO {field} {desc.name} {desc.width}x{desc.height} {desc.format} {desc.msaaSamples}");
+        }
+        foreach (var field in AccessTools.GetDeclaredFields(payload.GetType()))
+        {
+            if (field.IsStatic) continue;
+            var value = field.GetValue(payload);
+            if (value is TextureHandle handle) Texture(field.Name, handle);
+            if (value is TextureHandle[] list)
+                for (int i=0;i<list.Length;i++) Texture($"{field.Name}[{i}]", list[i]);
+            if (value is Material mat && mat) _log?.WriteLine("AO keywords " + string.Join(" ", mat.shaderKeywords));
+        }
+    }
+
     private static void Trace(RenderGraph __instance)
     {
         if (_log == null) return;
@@ -48,6 +74,8 @@ internal sealed class RenderGraphSurvey : IDisposable
                     Attachment(__instance, colors.GetValue(i), "color");
                 Attachment(__instance, Read("depthAccess"), "depth");
                 _log.WriteLine();
+                if ((string)Read("name") == "Blit SSAO" && Environment.GetEnvironmentVariable("NOVR_COLOR_TRIAL") == "ao")
+                    AmbientTextures(__instance, pass);
             }
         }
         catch (Exception ex) { _log.WriteLine(ex); }
