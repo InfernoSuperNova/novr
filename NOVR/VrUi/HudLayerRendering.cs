@@ -24,6 +24,11 @@ namespace NOVR.VrUi;
 /// </summary>
 internal static class HudLayerRendering
 {
+    internal static bool ShareSplitCull = true;
+    internal static int SplitCullHits { get; private set; }
+
+    private static readonly HudLayersPass PrePostClippedPass = new("NOVR Clipped HUD")
+        { renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing };
     private static readonly HudLayersPass ClippedPass = new("NOVR Clipped HUD");
     private static readonly HudLayersPass HudPass = new("NOVR HUD");
     private static readonly HudLayersPass BothPass = new("NOVR HUD (both layers)");
@@ -47,7 +52,7 @@ internal static class HudLayerRendering
         XRSettings.enabled &&
         !IsSinglePassStereoActive();
 
-    private static XRDisplaySubsystem? GetRunningDisplay()
+    internal static XRDisplaySubsystem? GetRunningDisplay()
     {
         if (_cachedDisplay != null && _cachedDisplay.running)
         {
@@ -66,6 +71,40 @@ internal static class HudLayerRendering
         }
 
         return _cachedDisplay;
+    }
+
+    // What the XR display gives URP for an overlay camera in this eye's pass.
+    internal static bool TryGetView(Camera camera, XRPass xr, out Matrix4x4 view, out Matrix4x4 projection, out ScriptableCullingParameters culling, bool needCull = true)
+    {
+        view = default;
+        projection = default;
+        culling = default;
+        if (!xr.enabled)
+        {
+            view = camera.worldToCameraMatrix;
+            projection = camera.projectionMatrix;
+            return camera.TryGetCullingParameters(out culling);
+        }
+
+        var display = GetRunningDisplay();
+        if (display == null || xr.multipassId >= display.GetRenderPassCount()) return false;
+
+        display.GetRenderPass(xr.multipassId, out var renderPass);
+        if (renderPass.GetRenderParameterCount() < 1) return false;
+
+        renderPass.GetRenderParameter(camera, 0, out var parameter);
+        if (needCull) display.GetCullingParameters(camera, renderPass.cullingPassIndex, out culling);
+        view = parameter.view;
+        projection = parameter.projection;
+
+        var magnification = VrZoomController.Magnification;
+        if (magnification > 1f)
+        {
+            projection.m00 *= magnification;
+            projection.m11 *= magnification;
+        }
+
+        return true;
     }
 
     private static bool IsSinglePassStereoActive()
@@ -127,6 +166,9 @@ internal static class HudLayerRendering
                 _cachedMainCameraData = mainCamera.GetComponent<UniversalAdditionalCameraData>();
             }
 
+            if (_cachedMainCameraData != null && ModConfiguration.Instance.CockpitCoverage.Value)
+                CockpitCoveragePass.Instance.Enqueue(context, mainCamera, _cachedMainCameraData);
+
             var stack = _cachedMainCameraData != null ? _cachedMainCameraData.cameraStack : null;
             _hudAnchor = LastEnabled(stack) ?? mainCamera;
             _clippedAnchor = FindEnabled(stack, NOUIManager.CockpitRendererCameraName) ?? _hudAnchor;
@@ -142,7 +184,14 @@ internal static class HudLayerRendering
         var renderer = cameraData != null ? cameraData.scriptableRenderer : null;
         if (renderer == null) return;
 
-        if (drawClipped && drawHud)
+        if (drawClipped && drawHud && camera == CockpitPostProcessingPatch.MergedCockpit)
+        {
+            PrePostClippedPass.Setup(context, ui.ClippedHudCamera, null);
+            renderer.EnqueuePass(PrePostClippedPass);
+            HudPass.Setup(context, null, ui.CockpitHudCamera);
+            renderer.EnqueuePass(HudPass);
+        }
+        else if (drawClipped && drawHud)
         {
             BothPass.Setup(context, ui.ClippedHudCamera, ui.CockpitHudCamera);
             renderer.EnqueuePass(BothPass);
@@ -218,6 +267,20 @@ internal static class HudLayerRendering
             public RendererListHandle Transparent;
         }
 
+        // Unity resets the camera context between render graphs. Keep the
+        // visibility result here, never on a camera or across stereo views.
+        private sealed class SplitCull : ContextItem
+        {
+            public CullingResults Results;
+            public Camera? Camera;
+            public int Eye, Mask;
+            public override void Reset()
+            {
+                Results = default;
+                Camera = null;
+            }
+        }
+
         private sealed class PassData
         {
             public LayerData Clipped;
@@ -271,12 +334,33 @@ internal static class HudLayerRendering
 
             // Both HUD cameras are driven to the same pose with the same planes, so when both
             // layers draw here one cull serves both, as long as that still holds.
-            var sameView = _clippedCamera != null && _hudCamera != null && SameView(_clippedCamera, _hudCamera);
+            var split = ShareSplitCull && cameraData.xr.enabled &&
+                        cameraData.camera == CockpitPostProcessingPatch.MergedCockpit;
+            var partner = split && this == PrePostClippedPass ? HudPass._hudCamera : _hudCamera;
+            var sameView = _clippedCamera != null && partner != null && SameView(_clippedCamera, partner);
             CullingResults? sharedCull = null;
-            if (sameView && TryGetView(_hudCamera!, cameraData.xr, out _, out _, out var bothCulling))
+            if (sameView && TryGetView(partner!, cameraData.xr, out _, out _, out var bothCulling))
             {
-                bothCulling.cullingMask = (uint)(_clippedCamera!.cullingMask | _hudCamera!.cullingMask);
+                bothCulling.cullingMask = (uint)(_clippedCamera!.cullingMask | partner!.cullingMask);
                 sharedCull = _renderContext.Cull(ref bothCulling);
+                if (split && this == PrePostClippedPass)
+                {
+                    var saved = frameData.GetOrCreate<SplitCull>();
+                    saved.Camera = partner;
+                    saved.Mask = partner.cullingMask;
+                    saved.Eye = cameraData.xr.multipassId;
+                    saved.Results = sharedCull.Value;
+                }
+            }
+            else if (split && this == HudPass && _hudCamera != null && frameData.Contains<SplitCull>())
+            {
+                var saved = frameData.Get<SplitCull>();
+                if (saved.Camera == _hudCamera && saved.Mask == _hudCamera.cullingMask &&
+                    saved.Eye == cameraData.xr.multipassId)
+                {
+                    sharedCull = saved.Results;
+                    SplitCullHits++;
+                }
             }
 
             TryPrepareLayer(renderGraph, renderingData, cameraData.xr, _clippedCamera, sharedCull, out var clipped);
@@ -352,7 +436,7 @@ internal static class HudLayerRendering
             out LayerData layer)
         {
             layer = default;
-            if (camera == null || !TryGetView(camera, xr, out var view, out var proj, out var cullingParams))
+            if (camera == null || !TryGetView(camera, xr, out var view, out var proj, out var cullingParams, !sharedCull.HasValue))
             {
                 return false;
             }
@@ -447,40 +531,6 @@ internal static class HudLayerRendering
 
             cmd.SetGlobalVector(ProjectionParams, new Vector4(isTargetFlipped ? -1f : 1f, near, far, invFar));
             cmd.SetGlobalVector(ZBufferParams, zBufferParams);
-        }
-
-        // What the XR display gives URP for an overlay camera in this eye's pass.
-        private static bool TryGetView(Camera camera, XRPass xr, out Matrix4x4 view, out Matrix4x4 projection, out ScriptableCullingParameters culling)
-        {
-            view = default;
-            projection = default;
-            culling = default;
-            if (!xr.enabled)
-            {
-                view = camera.worldToCameraMatrix;
-                projection = camera.projectionMatrix;
-                return camera.TryGetCullingParameters(out culling);
-            }
-
-            var display = GetRunningDisplay();
-            if (display == null || xr.multipassId >= display.GetRenderPassCount()) return false;
-
-            display.GetRenderPass(xr.multipassId, out var renderPass);
-            if (renderPass.GetRenderParameterCount() < 1) return false;
-
-            renderPass.GetRenderParameter(camera, 0, out var parameter);
-            display.GetCullingParameters(camera, renderPass.cullingPassIndex, out culling);
-            view = parameter.view;
-            projection = parameter.projection;
-
-            var magnification = VrZoomController.Magnification;
-            if (magnification > 1f)
-            {
-                projection.m00 *= magnification;
-                projection.m11 *= magnification;
-            }
-
-            return true;
         }
 
         private static bool SameView(Camera a, Camera b)

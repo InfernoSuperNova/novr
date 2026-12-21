@@ -60,11 +60,58 @@ On game startup, the NOVR BepInEx patcher copies required XR support files into 
 
 If the game is already running while installing or rebuilding, Windows may prevent those files from being replaced. Close Nuclear Option before installing, updating, or building the mod.
 
+### Cockpit rendering
+
+The following BepInEx Performance settings default to on in XR cockpit view.
+
+- **Skip Redundant Cockpit World Color Copy** keeps the canopy texture and skips an earlier world copy. Turn it off if another mod relies on the world opaque texture without requesting it.
+- **Crop Oversized Cloud Viewport** limits cloud raymarching to the eye viewport plus a two-texel border when Unity has allocated a larger texture, for example after rendering a larger desktop mirror. It applies to Direct3D 11 multipass at 100% dynamic scale. Turn it off if another mod changes how clouds sample the edges of the texture.
+- **Skip Empty Decal Passes** checks each eye for mesh decals and projector groups. Unity still renders decals when the check is inconclusive.
+- **Merge Cockpit Post Processing** runs the stock post-processing volumes on the cockpit camera between the clipped and visor HUD layers. When both layers have the same view and clipping planes, they share one visibility calculation per eye. Turn it off if another mod adds objects or effects to the separate post-processing camera.
+
+**Experimental Cockpit Coverage** is off by default. Enable it in the Performance section of `BepInEx/config/deltawing.novr.cfg` with **Experimental Cockpit Occlusion** off. It requires D3D11 multipass XR, **Draw HUD Without Extra Cameras** and **Merge Cockpit Post Processing**. NOVR uses the opaque cockpit geometry to skip hidden world shading. Glass and clouds keep their existing rendering paths. Look for `Cockpit coverage active in both eyes` in the log on first activation. Leave it off with replacement cockpit shaders or if you see gaps around the canopy or panel.
+
+**Experimental Cockpit Occlusion** is off by default. With merged cockpit post processing in multipass D3D11, NOVR draws the opaque instrument panel into world depth before shading the scenery. This uses the panel's current transform for each eye. It only applies to a compatible visible high-detail cockpit interior. Glass, HUD and the separate cloud raymarch stay on their existing paths. Tested on the Multirole1 in simulated XR. Leave it off with cockpit replacement mods or if you notice gaps around the panel.
+
+**Skip Cockpit Depth Copy** is experimental and off by default. In multipass XR with merged cockpit post processing, this skips the extra depth texture requested by the pipeline defaults. The depth buffer used to clip the HUD stays in place. Leave it off for cockpit shaders that sample scene depth or if you see changes to transparent effects.
+
+**Stereo Vegetation** is off by default under Performance. If trees disappear near the edges of the headset view, enable it to include both eyes when culling vegetation in the cockpit. This uses the stock vegetation range and can increase GPU time by drawing more trees. It requires multipass XR and works independently of terrain tiles.
+
+**Experimental Cloud Reconstruction** is off by default in the BepInEx Performance section. The optional preview requires a matching `CloudReplay.dll` beside `NOVR.dll` in `BepInEx/plugins/NOVR/`. This native module is built separately using the [cloud build instructions](tools/HudCueChecks/cloud-replay/README.md). It is not included in the normal installer. The preview targets the High cloud preset, Direct3D 11 multipass cockpit views at 2160×2160, 2480×2480 (full grid only) or 3036×3036 per eye, and 100% dynamic scale with matching render target size. The full grid also supports 2160² eyes with a 2560×1440 mirror. Other layouts keep stock clouds. It keeps every High cloud sample and reuses same-frame sky samples where both eyes see open sky with matching projections. When the game writes a separate fog transmittance texture, each eye traces its own sky. **Experimental Horizontal Cloud Sharing** is off by default. It extends reuse to parallel eyes with differing horizontal fields of view on the full grid. It interpolates between two current left-eye sky samples and keeps independent right-eye rays over geometry, at obstructions and outside the overlap. This can soften cloud edges. Older modules and unsupported projections keep independent rendering for different eye projections. **Experimental Sparse Cloud Samples** opts into the faster quarter-sample path that can produce stair steps, shimmer and trails. **Experimental Fixed Cloud Samples** only affects that sparse path. Disable both reconstruction and mono clouds to restore stock stereo rendering.
+
+**Experimental Terrain Tiles** is off by default. In the BepInEx Performance section, enable it to split supported stock terrain on Heartland and Inverno Highlands into smaller renderers that Unity can cull independently. This requires Direct3D 11 in XR and about 162 MiB on Heartland or 184 MiB on Inverno Highlands in extra mesh buffers plus temporary build memory. The original terrain remains visible during setup and supplies collision throughout. Disable the setting to restore the original renderers. Leave it off when using mods that change terrain meshes or materials.
+
+**Experimental Scenery Tiles** is off by default under Performance. With Experimental Terrain Tiles enabled on Inverno Highlands, it splits the stock road and field meshes into smaller renderers. Unity can then skip sections outside the view. This adds about 38 MiB of mesh buffers plus temporary build memory. Disable the setting if road markings or fields flicker or disappear.
+
+**Experimental Solar Tiles** is off by default and requires Experimental Terrain Tiles. On Inverno Highlands it splits the solar farm into 45 tiles so Unity can skip sections outside the view. This adds about 63 MiB of mesh buffers plus temporary build memory. It works independently of Scenery Tiles. Leaving it off keeps the original solar farm mesh.
+
+**Experimental Late Terrain** is off by default and requires Experimental Terrain Tiles. It draws the tiles late in the opaque queue so scenery already in front of the ground can reduce terrain shading. It uses one private material per quadrant. Disable it if roads, fields or runway surfaces flicker or disappear where they overlap the ground.
+
+**Experimental Distant Terrain Cache** is off by default. It requires both Terrain Tiles and Late Terrain on Inverno Highlands. During setup, a background worker compresses each map's surface colour while the original shader stays visible. Distant tiles switch to simpler lighting using the cached colour and the game's normal and occlusion maps. Full detail returns at 10 km and the cache takes over again beyond 10.5 km. Allow about 43 MiB for the cache and temporary space for one map and its readback. Snow, highlights and material transitions can look different. Disable this setting to restore full detail everywhere.
+
+**Experimental Terrain Depth** is off by default. It requires Terrain Tiles, Late Terrain and Distant Terrain Cache on Inverno Highlands. In the XR cockpit each eye writes nearby terrain depth into the existing multisampled world depth buffer before opaque scenery renders. The regular pass still shades the terrain. This can save shading behind hills but the extra draws can cost more than they save. Disable it if you see flickering edges or gaps along the ground.
+
+**Experimental Clear Air Occlusion** is off by default under Performance. It skips world ambient occlusion in the XR cockpit after half a second of clear flight with the gear up, while keeping the early depth pass for clouds and water. It restores shading near sea level and other solid colliders on visible layers. The collider search starts at 250 m and expands to cover the corners of both eye views on wider headsets. When that search finds a nearby surface, NOVR checks a box enclosing both eyes’ shading range with a 75 m margin on every side. A full collider buffer keeps shading on. For water, NOVR checks how far down either eye can see, including aircraft bank and the same margin. Scenery without matching colliders can lose contact shading. Leave it off if you see shading pop in flight.
+
+**Experimental World Depth Copy** is off by default. During clear flight with Experimental Clear Air Occlusion active, this uses the depth from the opaque world pass for clouds and water, saving a second geometry pass. It requires D3D11 and 2× MSAA. An active cockpit panel mask keeps the independent world depth pass. Aircraft without an eligible panel can still use the copy when masking is enabled. Disable this option if water edges or ridgelines flicker.
+
+For troubleshooting, turn on `Frame Profiling` under Diagnostics and look for `[NOVR.Perf]` in the log. It reports frame times and the percentage of frames over the 90 Hz budget every twelve seconds.
+
 ### Linux/Proton notes
 
 The installer tries to set the required `winhttp` override automatically. If BepInEx does not load under Proton, configure the game's Wine prefix manually so `winhttp` uses `native,builtin`.
 
 See the [BepInEx running under Proton guide](https://docs.bepinex.dev/articles/advanced/proton_wine.html) for the manual setup.
+
+#### Experimental native Vulkan with OpenXR
+
+If `-force-vulkan` crashes at `xrCreateSession` under Proton, load OpenXR before Unity creates its graphics device. This workaround was tested in an isolated Proton Experimental prefix with simulated Monado. SteamVR and physical headsets remain unverified.
+
+1. Close the game. Confirm `NuclearOption_Data/Plugins/UnityOpenXR.dll` is installed.
+2. Back up `NuclearOption_Data/boot.config`. Set a single line to `xrsdk-pre-init-library=UnityOpenXR`. This file also affects subsequent launches with other graphics APIs.
+3. Launch with `-force-vulkan`. If Unity reports mismatched Vulkan devices, this build also supports `NOVR_VULKAN_COMPAT=1 %command% -force-vulkan` in Steam launch options. Preserve any existing Wine overrides. This opts into the original OpenXR Vulkan binding when both bindings are advertised. It still needs the boot setting.
+
+Restore the previous launch options and boot file to undo the experiment. A game update may replace the boot file. Direct3D 11 remains the default.
 
 ## Building
 

@@ -39,7 +39,8 @@ public class UIBehaviorPatcher : NOVRBehaviour
     private static Dictionary<Component, Type> _toPatch_component = new();
     private static Dictionary<string, List<Type>> _toPatch_name = new();
     private static List<GameObject> _toReactivate = new();
-    private static readonly List<KeyValuePair<Component, Type>> _deferredComponentPatches = new();
+    private static readonly object ComponentGate = new();
+    private static Dictionary<Component, Type> _processing = new();
 
 
     static UIBehaviorPatcher()
@@ -85,7 +86,7 @@ public class UIBehaviorPatcher : NOVRBehaviour
     static void EnqueueForAddition(Component comp)
     {
         var toAddComp = _patchMap[comp.GetType()];
-        _toPatch_component[comp] = toAddComp;
+        lock (ComponentGate) _toPatch_component[comp] = toAddComp;
     }
 
 
@@ -109,26 +110,28 @@ public class UIBehaviorPatcher : NOVRBehaviour
             _toReactivate.Clear();
         }
 
-        if (_toPatch_component.Count > 0)
+        // Constructors can enqueue while scene loading or AddComponent runs.
+        // Swap queues under the lock and keep Unity calls outside it.
+        lock (ComponentGate)
+            (_processing, _toPatch_component) = (_toPatch_component, _processing);
+        if (_processing.Count > 0)
         {
-            _deferredComponentPatches.Clear();
-            foreach (var kvp in _toPatch_component)
+            foreach (var kvp in _processing)
             {
-                Debug.Log($"UIBehaviorPatcher: Adding {kvp.Value.Name} to {kvp.Key.name} (component patch)");
-                if (kvp.Key.name == "" || kvp.Key.name == null)
-                {
-                    Debug.LogWarning($"Component not loaded fully?");
-                    return;
-                }
                 var comp = kvp.Key;
+                if (comp == null) continue;
+                if (string.IsNullOrEmpty(comp.name))
+                {
+                    EnqueueForAddition(comp);
+                    continue;
+                }
                 var toAdd = kvp.Value;
                 if (comp is ControlMapper controlMapper)
                 {
                     var canvas = FindChildByName(controlMapper.transform, "Canvas");
                     if (canvas == null)
                     {
-                        Debug.LogWarning("UIBehaviorPatcher: ControlMapper Canvas child is not ready; deferring patch.");
-                        _deferredComponentPatches.Add(kvp);
+                        EnqueueForAddition(comp);
                         continue;
                     }
 
@@ -142,14 +145,8 @@ public class UIBehaviorPatcher : NOVRBehaviour
                     AddAndBounceIfActive(comp.gameObject, toAdd);
                 }
             }
-            _toPatch_component.Clear();
-            for (var i = 0; i < _deferredComponentPatches.Count; i++)
-            {
-                var kvp = _deferredComponentPatches[i];
-                _toPatch_component[kvp.Key] = kvp.Value;
-            }
+            _processing.Clear();
         }
-
 
         if (_toPatch_name.Count > 0)
         {

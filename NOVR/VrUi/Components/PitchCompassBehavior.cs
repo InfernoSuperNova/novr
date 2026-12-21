@@ -235,6 +235,18 @@ public sealed class PitchLadderGraphic : Graphic
         return false;
     }
 
+    internal static void SetLabelTint(TMP_Text label, Color tint, float alpha)
+    {
+        // TMP bakes its color into every glyph. Keep the glyphs opaque
+        // and apply the same byte-precision fade at canvas submission.
+        tint.a = 1;
+        label.color = tint;
+        tint.a = alpha;
+        var fade = ((Color32)tint).a / 255f;
+        var renderer = label.canvasRenderer;
+        if (renderer.GetAlpha() != fade) renderer.SetAlpha(fade);
+    }
+
     private sealed class Builder : PitchLadderGeometry
     {
         private readonly PitchLadderGraphic _owner;
@@ -258,9 +270,17 @@ public sealed class PitchLadderGraphic : Graphic
             label.enabled = true;
             label.text = _owner._numbers[18 + degrees / 5];
             label.fontSize = small ? 20 : 25;
-            var color = _owner._tint;
-            color.a = alpha;
-            label.color = color;
+#if NOVR_PITCH_TRIAL
+            if (Diagnostics.CanvasSurvey.VertexFade)
+            {
+                var color = _owner._tint;
+                color.a = alpha;
+                label.color = color;
+                if (label.canvasRenderer.GetAlpha() != 1) label.canvasRenderer.SetAlpha(1);
+            }
+            else
+#endif
+                SetLabelTint(label, _owner._tint, alpha);
             var radius = small ? _owner._visorRadius : 1000f;
             label.transform.localScale = Vector3.one * (radius / 1000);
             label.transform.SetLocalPositionAndRotation(point * radius,
@@ -268,6 +288,117 @@ public sealed class PitchLadderGraphic : Graphic
         }
     }
 
+    // Every stroke uses the same topology. Reuse the index and constant
+    // attribute arrays as visibility changes, including at the poles.
+    private Vector3[] _positions = System.Array.Empty<Vector3>();
+    private Color32[] _colors = System.Array.Empty<Color32>();
+    private Vector3[] _normals = System.Array.Empty<Vector3>();
+    private Vector4[] _tangents = System.Array.Empty<Vector4>();
+    private Vector4[] _zeros = System.Array.Empty<Vector4>();
+    private int[] _indices = System.Array.Empty<int>();
+
+    private void FillLines(Mesh mesh)
+    {
+        int n = _segments.Count * 4;
+        if (n > _positions.Length)
+        {
+            int capacity = Mathf.NextPowerOfTwo(n);
+            _positions = new Vector3[capacity];
+            _colors = new Color32[capacity];
+            _normals = new Vector3[capacity];
+            _tangents = new Vector4[capacity];
+            _zeros = new Vector4[capacity];
+            _indices = new int[capacity / 4 * 6];
+            for (int v = 0, t = 0; v < capacity; v += 4)
+            {
+                for (int j = v; j < v + 4; j++)
+                {
+                    _normals[j] = Vector3.back;
+                    _tangents[j] = new Vector4(1, 0, 0, -1);
+                }
+                _indices[t++] = v;
+                _indices[t++] = v + 1;
+                _indices[t++] = v + 2;
+                _indices[t++] = v;
+                _indices[t++] = v + 2;
+                _indices[t++] = v + 3;
+            }
+        }
+        int i = 0;
+        foreach (var (a, b, offset, tint) in _segments)
+        {
+            _positions[i] = a - offset;
+            _positions[i+1] = a + offset;
+            _positions[i+2] = b + offset;
+            _positions[i+3] = b - offset;
+            _colors[i] = _colors[i+1] = _colors[i+2] = _colors[i+3] = tint;
+            i += 4;
+        }
+        mesh.Clear();
+        if (n == 0) return;
+        mesh.SetVertices(_positions, 0, n);
+        mesh.SetColors(_colors, 0, n);
+        for (int channel = 0; channel < 4; channel++) mesh.SetUVs(channel, _zeros, 0, n);
+        mesh.SetNormals(_normals, 0, n);
+        mesh.SetTangents(_tangents, 0, n);
+        mesh.SetTriangles(_indices, 0, _segments.Count * 6, 0);
+    }
+
+    protected override void UpdateGeometry()
+    {
+#if NOVR_PITCH_TRIAL
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (Diagnostics.CanvasSurvey.UseHelper)
+            base.UpdateGeometry();
+        else
+#endif
+        {
+            FillLines(workerMesh);
+            canvasRenderer.SetMesh(workerMesh);
+        }
+#if NOVR_PITCH_TRIAL
+        Diagnostics.CanvasSurvey.RecordLines(System.Diagnostics.Stopwatch.GetTimestamp() - start);
+#endif
+    }
+
+#if NOVR_PITCH_TRIAL
+    internal int VerifyLines()
+    {
+        var direct = new Mesh();
+        var reference = new Mesh();
+        try
+        {
+            using var helper = new VertexHelper();
+            OnPopulateMesh(helper);
+            helper.FillMesh(reference);
+            FillLines(direct);
+            void Same<T>(string field, T[] a, T[] b)
+            {
+                if (!System.Linq.Enumerable.SequenceEqual(a, b))
+                    throw new System.InvalidOperationException("Pitch mismatch in " + field);
+            }
+            Same("positions", direct.vertices, reference.vertices);
+            Same("colors", direct.colors32, reference.colors32);
+            Same("normals", direct.normals, reference.normals);
+            Same("tangents", direct.tangents, reference.tangents);
+            Same("indices", direct.triangles, reference.triangles);
+            for (int channel = 0; channel < 4; channel++)
+            {
+                var a = new List<Vector4>();
+                var b = new List<Vector4>();
+                direct.GetUVs(channel, a);
+                reference.GetUVs(channel, b);
+                Same("uv" + channel, a.ToArray(), b.ToArray());
+            }
+            if (!direct.bounds.Equals(reference.bounds)) throw new System.InvalidOperationException("Pitch bounds mismatch");
+            return direct.vertexCount;
+        }
+        finally
+        {
+            Destroy(direct);
+            Destroy(reference);
+        }
+    }
     protected override void OnPopulateMesh(VertexHelper mesh)
     {
         mesh.Clear();
@@ -282,4 +413,5 @@ public sealed class PitchLadderGraphic : Graphic
             mesh.AddTriangle(i, i + 2, i + 3);
         }
     }
+#endif
 }

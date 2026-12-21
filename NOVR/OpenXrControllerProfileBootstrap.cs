@@ -120,6 +120,21 @@ internal static class OpenXrControllerProfileBootstrap
             ?? typeof(UnityEngine.InputSystem.XR.PoseControl);
     }
 
+    internal static void ConfigureVulkanCompatibility()
+    {
+        if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Vulkan ||
+            Environment.GetEnvironmentVariable("NOVR_VULKAN_COMPAT") != "1") return;
+        var settings = OpenXRSettings.Instance;
+        if (FeaturesField == null || settings == null) return;
+        var features = ReadFeatures(settings);
+        if (features.Any(f => f is VrTogglers.VulkanCompatibilityFeature)) return;
+        var feature = ScriptableObject.CreateInstance<VrTogglers.VulkanCompatibilityFeature>();
+        feature.name = "NOVR Vulkan compatibility";
+        feature.enabled = true;
+        features.Add(feature);
+        FeaturesField.SetValue(settings, features.ToArray());
+    }
+
     private static List<OpenXRFeature> ReadFeatures(OpenXRSettings settings)
     {
         var features = FeaturesField?.GetValue(settings) as OpenXRFeature[];

@@ -101,7 +101,7 @@ internal sealed partial class HudRenderTest
                                   $"{labels.Count} in-view numeric labels.\n");
         var numbersPassed = false;
         if (labels.Count > 0)
-            yield return CapturePitchNumbers(name, labels, report, passed => numbersPassed = passed);
+            yield return CapturePitchNumbers(name, camera, labels, report, passed => numbersPassed = passed);
         complete(pixelsPassed && visible >= 4 && wrongRadius == 0 && numbersPassed);
 
         bool IsInView(Vector3 point)
@@ -111,7 +111,7 @@ internal sealed partial class HudRenderTest
         }
     }
 
-    private IEnumerator CapturePitchNumbers(string name, List<TMP_Text> labels, string report, Action<bool> complete)
+    private IEnumerator CapturePitchNumbers(string name, Camera camera, List<TMP_Text> labels, string report, Action<bool> complete)
     {
         var groups = new List<(CanvasGroup Group, float Alpha, bool Created)>(labels.Count);
         foreach (var label in labels)
@@ -135,9 +135,16 @@ internal sealed partial class HudRenderTest
             yield return null;
             yield return new WaitForEndOfFrame();
             var restored = CaptureScreenPixels($"instrument-{name}-numbers-restored");
-            var changed = StableColorDifferences(shown, hidden, restored);
+            var mask = PitchGlyphPixels(labels, camera);
+            int changed = 0;
+            foreach (int i in mask)
+                if (Difference(shown[i], hidden[i]) >= 24 && Difference(restored[i], hidden[i]) >= 24 &&
+                    Difference(shown[i], restored[i]) <= 8) changed++;
             File.AppendAllText(report, $"{name} numbers: {changed} confirmed pixels.\n");
-            complete(changed >= 4);
+            var fadePassed = true;
+            if (Environment.GetEnvironmentVariable("NOVR_CHECK_PITCH_FADE") == "1")
+                yield return CheckPitchFade(name, labels, mask, hidden, report, result => fadePassed = result);
+            complete(changed >= 4 && fadePassed);
         }
         finally
         {
@@ -147,6 +154,84 @@ internal sealed partial class HudRenderTest
                 if (created) Destroy(group);
             }
         }
+    }
+
+    // Restrict both tests to the projected character quads. The cockpit
+    // display continues animating even while the simulation is paused.
+    private static HashSet<int> PitchGlyphPixels(List<TMP_Text> labels, Camera camera)
+    {
+        var mask = new HashSet<int>();
+        foreach (var label in labels)
+        {
+            var info = label.textInfo;
+            for (int i = 0; i < info.characterCount; i++)
+            {
+                var glyph = info.characterInfo[i];
+                if (!glyph.isVisible) continue;
+                var vertices = info.meshInfo[glyph.materialReferenceIndex].vertices;
+                Vector2 min = Vector2.positiveInfinity, max = Vector2.negativeInfinity;
+                for (int j = 0; j < 4; j++)
+                {
+                    var world = label.transform.TransformPoint(vertices[glyph.vertexIndex + j]);
+                    Vector2 p = camera.WorldToScreenPoint(world);
+                    min = Vector2.Min(min, p);
+                    max = Vector2.Max(max, p);
+                }
+                int right = Mathf.Min(Screen.width, Mathf.CeilToInt(max.x) + 1);
+                int top = Mathf.Min(Screen.height, Mathf.CeilToInt(max.y) + 1);
+                for (int y = Mathf.Max(0, Mathf.FloorToInt(min.y) - 1); y < top; y++)
+                for (int x = Mathf.Max(0, Mathf.FloorToInt(min.x) - 1); x < right; x++)
+                    mask.Add(y * Screen.width + x);
+            }
+        }
+        return mask;
+    }
+
+    private IEnumerator CheckPitchFade(string name, List<TMP_Text> labels, HashSet<int> mask, Color32[] hidden,
+        string report, Action<bool> complete)
+    {
+        // Apply the two paths at the same intermediate opacity after LateUpdate.
+        // Bracket the new path with the original so unrelated motion is excluded.
+        var reference = true;
+        void Fade()
+        {
+            foreach (var label in labels)
+            {
+                var tint = label.color;
+                if (reference)
+                {
+                    tint.a = .5f;
+                    label.color = tint;
+                    label.canvasRenderer.SetAlpha(1);
+                }
+                else PitchLadderGraphic.SetLabelTint(label, tint, .5f);
+            }
+        }
+        Canvas.preWillRenderCanvases += Fade;
+        try
+        {
+            var samples = new Color32[3][];
+            for (int i=0;i<3;i++)
+            {
+                reference = i != 1;
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                samples[i] = CaptureScreenPixels($"instrument-{name}-fade-{i}");
+            }
+            int pixels=0, errors=0;
+            foreach (int i in mask)
+            {
+                var a=samples[0][i];
+                var b=samples[1][i];
+                var c=samples[2][i];
+                if (Difference(a,c)>8 || Math.Max(Difference(a,hidden[i]), Difference(b,hidden[i]))<24) continue;
+                pixels++;
+                if (Difference(a,b)>8 && Difference(c,b)>8) errors++;
+            }
+            File.AppendAllText(report, $"{name} half opacity: {pixels} stable pixels, {errors} outside tolerance.\n");
+            complete(pixels >= 4 && errors == 0);
+        }
+        finally { Canvas.preWillRenderCanvases -= Fade; }
     }
 
     private IEnumerator CaptureHeadFollowing(FlightHud flight, RectTransform tape, Camera camera, Camera clipped,

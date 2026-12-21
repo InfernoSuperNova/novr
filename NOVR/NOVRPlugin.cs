@@ -25,6 +25,7 @@ namespace NOVR;
     "0.5.2")]
 public class NOVRPlugin : BaseUnityPlugin
 {
+    internal static string PluginFile => _instance.Info.Location;
     public static ManualLogSource LogSource => _instance?.Logger;
     
     private static NOVRPlugin _instance;

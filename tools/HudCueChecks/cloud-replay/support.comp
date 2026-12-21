@@ -1,0 +1,151 @@
+#version 450 core
+// MODE is supplied at compile time. This replays the density support test
+// only. It does not approximate scattering or output a replacement sky.
+layout(local_size_x=8,local_size_y=4) in;
+layout(binding=0) uniform sampler2D weather;
+layout(binding=1) uniform sampler2D profile;
+layout(binding=2) uniform usampler2D mask;
+layout(std430,binding=0) writeonly buffer Results { uvec4 results[]; };
+uniform vec3 camera[10]; // horizontal, vertical, forward, advected and local positions per eye
+uniform vec3 volume, coverage, atmosphere; // haze height, end distance, fog top
+uniform ivec2 size;
+uniform bool positiveControl;
+layout(binding=3) uniform sampler2D scene;
+uniform vec2 planes;
+uniform bool omitOpaque;
+
+vec3 ray(vec3 h, vec3 v, vec3 f, vec2 xy) {
+    vec3 d = cross(h - f*xy.x, v - f*xy.y);
+    return d / dot(d,f);
+}
+
+float support(vec3 q) {
+    vec2 field = textureLod(weather,q.xz / volume.z,0).xy;
+    vec2 shape = textureLod(profile,vec2(q.y / volume.y,.5),0).xy;
+    vec2 scale = clamp(field+coverage.xz,0.,1.);
+    float base = min(1.,scale.x * coverage.y);
+    float weight = pow(min(base,scale.y),1.+2.*q.y/volume.y);
+    return max(0.,shape.x+max(0.,shape.y-shape.x)*weight-.65*(1.-base));
+}
+
+ivec3 cell(vec3 p) {
+    return ivec3(floor(p*vec3(128./volume.z,16./volume.y,128./volume.z)));
+}
+
+bool emptyAt(ivec3 c) {
+    uint bits = texelFetch(mask,c.xz & 127,0).x;
+    return (bits & (1u << clamp(c.y,0,15))) != 0u;
+}
+
+int strideFor(float area) {
+    return area >= 8. ? 8 : area >= 2. ? 4 : area >= .5 ? 2 : 1;
+}
+
+// A positive y direction lets us trim a suffix without re-aligning
+// subsequent samples. A gather covers a square extending at least half
+// a cell around its centre. Only bands above the last occupied bit count.
+float trimSuffix(vec3 origin, vec3 dir, float start, float end) {
+    if (dir.y<=0.) return end;
+    // Retain the complete interval through the highest possible haze
+    // or fog contribution, irrespective of the haze mask.
+    float height=max(atmosphere.x,atmosphere.z);
+    start=max(start,min(atmosphere.y,(height+.1-origin.y)/dir.y));
+    if (start>=end) return end;
+    float span=.98*volume.z/(128.*max(.0001,max(abs(dir.x),abs(dir.z))));
+    float top=end;
+    for (int i=0;i<16;i++) {
+        float lo=max(start,top-span);
+        vec2 uv=(origin.xz+dir.xz*(.5*(lo+top)))/volume.z;
+        uvec4 columns=textureGather(mask,uv);
+        uint vacantBands=columns.x & columns.y & columns.z & columns.w;
+        float ceiling=float(1+findMSB((~vacantBands)&65535u))*volume.y/16.;
+        float stop=(ceiling+.1-origin.y)/dir.y;
+        if (stop>=lo) return min(top,stop);
+        top=lo;
+        if (top<=start) break;
+    }
+    return top;
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel,size))) return;
+    int eye = int(gl_GlobalInvocationID.z), b = eye*5;
+    int outIndex = (size.y*eye+pixel.y)*size.x+pixel.x;
+    vec3 h=camera[b], v=camera[b+1], f=camera[b+2], origin=camera[b+3];
+    vec2 uv = (vec2(pixel)+.5) / vec2(size);
+    vec3 view = ray(h,v,f,uv*2.-1.);
+    float len = length(view);
+    vec3 dir = view/len;
+    float a = -origin.y/dir.y, z = (volume.y-origin.y)/dir.y;
+    precise float t = max(0.,min(a,z));
+    float end = min(volume.x,max(a,z));
+    if (planes.x>0.) {
+        vec2 data=texelFetch(scene,ivec2(pixel.x,pixel.y+eye*size.y),0).rg;
+        float depth=1./mix(1./planes.y,1./planes.x,data.r);
+        // Match the stock fade to the maximum march distance near the far plane.
+        end=min(end,mix(min(depth*len,volume.x),volume.x,smoothstep(.9,1.,depth/planes.y)));
+        if (omitOpaque && data.g>=1.) end=0.;
+    }
+    if (abs(dir.y)<1e-5 || t>=end) { results[outIndex]=uvec4(0); return; }
+    vec3 center=ray(h,v,f,vec2(0));
+    float footprint=max(length(ray(h,v,f,vec2(2./size.x,0))-center),
+                        length(ray(h,v,f,vec2(0,2./size.y))-center));
+    float jitter = fract(52.9829178*fract(dot(vec2(pixel)+vec2(23,47),vec2(.0671105608,.00583714992))))-.5;
+    float phase=(t/len+dot(camera[b+4],f))/30.+jitter;
+    int index=int(floor(phase))+1;
+    float stepSize=30.*len;
+    bool stretched=false;
+    uint digest=0u, hits=0u, omitted=0u;
+    int i=0;
+#if MODE == 3
+    float limit=trimSuffix(origin,dir,t,end);
+#else
+    float limit=end;
+#endif
+    while (i<1024 && t<limit) {
+        float ratio=t/len*footprint/stepSize;
+        int preferred=strideFor(ratio*ratio);
+        int stride=(i==0 || stretched) ? 1 : min(preferred, index==0 ? 8 : 1<<min(3,findLSB(index)));
+        float dt=i==0 ? (index-phase)*stepSize : stride*stepSize;
+        float minimum=i>=512 ? (end-t)/float(1024-i) : 0.;
+        stretched = stretched || minimum>dt;
+        dt=min(end-t,max(dt,minimum));
+        vec3 q=origin+dir*(t+.5*dt);
+        float value=0.;
+#if MODE == 0 || MODE == 3
+        value=support(q);
+#else
+        ivec3 c=cell(q);
+        if (!emptyAt(c)) value=support(q);
+        else {
+            omitted++;
+#if MODE == 2
+            // Exactly four full steps within one certified convex cell.
+            // Keep the repeated additions to preserve the original phase.
+            if (i>0 && i<=508 && stride==preferred &&
+                (t>=atmosphere.y || (dir.y>0. && origin.y+dir.y*t>max(atmosphere.x,atmosphere.z)+.1))) {
+                precise float last=((t+dt)+dt)+dt;
+                float r=last/len*footprint/stepSize;
+                if (last+dt<=end && strideFor(r*r)==stride && all(equal(c,cell(origin+dir*(last+.5*dt))))) {
+                    t=last;
+                    i+=3;
+                    index+=3*stride;
+                    omitted+=3u;
+                }
+            }
+#endif
+        }
+#endif
+        // Hash every nonzero value with its logical sample number. Keep
+        // zero samples out of the hash so a certified run can advance.
+        if (value>0. && !positiveControl) {
+            digest=(digest*16777619u) ^ (floatBitsToUint(value)+uint(i)*2654435761u);
+            hits++;
+        }
+        if (i!=0) index+=stride;
+        i++;
+        t+=dt;
+    }
+    results[outIndex]=uvec4(digest,hits,uint(i),omitted);
+}

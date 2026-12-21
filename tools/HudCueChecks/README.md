@@ -61,3 +61,1325 @@ Run `bash tools/HudCueChecks/run-unity.sh mission-instruments-mesh` to add indiv
 ## Headset checks
 
 The synthetic eye captures exercise projected disparity and depth against the Unity render target. Headset acceptance still includes actual OpenXR left and right submissions, clipping against the live cockpit from tracked eye poses, readability through the lenses, and controller selection and frame timing during real flight.
+
+### Airborne performance baseline
+
+Run `bash tools/HudCueChecks/run-unity.sh mission-perf` with the Release plugin.
+The stock mono free-flight benchmark requests 3036×3036, matching one eye of
+the development headset's OpenXR swapchain. Set `NOVR_PERF_WIDTH` and
+`NOVR_PERF_HEIGHT` to benchmark another size. A render graph probe checks the
+main camera's URP target descriptor on every measured frame. A mismatch
+invalidates the run. The benchmark still uses the desktop projection, one
+camera stack and no XR compositor. It cannot predict stereo FPS.
+The harness keeps the normal throttled setup, then disables VSync and the application frame cap
+for four seconds of warmup and twelve seconds of gear-up cockpit sampling.
+The test bypasses normal NOVR patch registration. It checks the cockpit state
+and sample duration. Passing makes no assertion about headset performance.
+
+Read `result.txt` and `frames-ms.csv` in the printed results directory. Compare
+repeated runs with matching aircraft, spawn, quality, graphics device and game
+hash. Intervals are wall time between end-of-frame callbacks. Percentiles use
+nearest rank. Unity CPU, render, present wait and GPU fields are independent
+means of positive readings from distinct timestamped samples. They can overlap,
+lag the interval data or be unavailable. Means with fewer than 90% of the
+frame count in positive samples are suppressed. See `camera-stack.txt` for
+the active camera inventory before warmup. Do not add them together.
+
+For normal NOVR runs enable `Frame Profiling` under Diagnostics. Look for
+`[NOVR.Perf]` in Player.log. The rolling twelve-second summaries use Unity
+unscaled frame intervals for consecutive render frames. The existing video
+schedule summaries are separate. The main flight report also lists GPU
+p50/p95/p99 and the fraction above 11.11 ms when positive GPU timings
+cover at least 90% of the window. These samples may lag and do not count
+frames displayed by the compositor. Record runtime, refresh, eye resolution,
+render scale and reprojection settings alongside results.
+
+### Two-view and simulated OpenXR profiles
+
+Set `NOVR_PERF_STEREO=1` for a stock two-view rendering load test. This runs
+the main, cockpit and post-processing cameras twice per frame, using a synthetic
+64 mm baseline, 90° vertical field of view and a shared desktop backbuffer.
+It omits the NOVR patch set and XR presentation.
+
+For a full NOVR run on Linux, use a local Monado Git checkout containing
+`81e02d336`, a working Vulkan driver, Monado build dependencies, Proton Experimental,
+a single GPU and an installed NOVR patcher. The build helper exports a temporary
+source tree, configures a stationary simulated headset and a 120 Hz null compositor,
+and prints the local manifest path. It never installs a system runtime.
+
+```bash
+manifest=$(PATH=/usr/bin:/bin bash tools/HudCueChecks/build-simulated-xr.sh /path/to/monado)
+NOVR_MONADO_JSON="$manifest" bash tools/HudCueChecks/run-unity.sh mission-perf
+```
+
+Use the generated manifest only. The XR launcher is specific to the patched
+Monado build and its Vulkan extension list. It creates a fresh
+Proton prefix and private runtime selection. The isolated game uses the installed
+preloader and the local Release plugin with normal XR initialization. Setup
+renders every update so the application can service OpenXR. Both multipass
+eye IDs, distinct 3D eye positions and matching target sizes must be
+observed every sampled frame. Check Player.log for Monado and the two swapchain
+views. There is no physical display, lens distortion, reprojection or tracked input.
+Set `NOVR_SIMULATED_STEAM_LINK=1` to match the recorded symmetric eye
+projection (tangents ±1.2795274 in both axes, 104.0°). Use
+`NOVR_SIMULATED_HZ=90` for the measured display schedule and
+`NOVR_SIMULATED_HZ=120` for headroom. The two controls are independent.
+Do not combine the measured projection with the asymmetric wide-right test.
+The simulator omits streaming, distortion and physical display costs.
+The default XR target is 3036×3036 per eye. To isolate the effect of pixel
+count, set `NOVR_SIMULATED_EYE_SIZE=2160` for both sides of a secondary
+comparison. This changes the simulated runtime's recommended square
+eye size. The simulator still uses 100% scale. To test the deployed URP
+scaling path instead, keep the recommendation at 3036 and set both
+`NOVR_TEST_URP_SCALE=0.71146` and `NOVR_EXPECT_EYE_SIZE=2160`. This writes
+only the private player's config and checks the resulting URP descriptor
+for both eyes. A scale of 0.7115 produced 2162 on the same runtime. `NOVR_PERF_WIDTH` and
+`NOVR_PERF_HEIGHT` control only the mirror window in XR. Keep that window
+fixed across eye-size comparisons. Compare changes to NOVR at matching
+eye dimensions and report each resolution separately.
+
+After rebuilding the runtime, set `NOVR_SIMULATED_MOTION=1` for two six-second
+head sweeps during the live sample. The runtime drives yaw ±40°, pitch ±12°
+and sideways movement ±5 cm. The probe checks at least 50° of yaw travel
+in rendered world-space views. The phase at sample start varies with load time.
+Use a stationary headset for frozen image comparisons. Set `NOVR_PERF_NIGHT=1`
+to switch the private flight to midnight before warmup. Synthetic results cannot establish hardware acceptance.
+
+For the native Vulkan startup check, run the same simulated XR profile with
+`NOVR_TEST_VULKAN=1`. The launcher enables early OpenXR initialization in
+its private copy of boot.config. Set `NOVR_TEST_PREINIT=0` for the original
+startup sequence. Add `NOVR_VULKAN_COMPAT=1` to test the older Vulkan
+binding. Check the reported graphics API, Player.log and wine.log for
+device mismatch, session errors and frame submission failures.
+
+Optional diagnostic runs use `NOVR_SHADOW_SURVEY=1` for eye-pair shadow
+comparisons, `NOVR_PERF_SURVEY=1` for individual render costs, or
+`NOVR_DEPTH_TRIAL=1` for paired overlay depth trials with eye captures.
+Inspect shadows.txt, render-costs.txt or depth-costs.txt respectively.
+The shadow survey counts the renderer-list status per directional cascade
+and compares each eye's XY transform and cascade centre displacement in
+atlas texels. The counts include warmup. Check that each cascade has two
+observations per pair before using these counts. Unity can report an empty shadow list
+even with active casters. This field cannot authorize skipping a draw.
+Treat a pending or invalid list as unknown.
+Frozen-scene measurements and passes with effects removed only estimate
+cost. Use the live cockpit interval for performance comparisons.
+
+### Compositor timing
+
+Rebuild the simulated runtime with the current helper for this check. Its
+in-process metrics writer logs frame IDs and its clock advances once per
+simulated refresh. Older builds can sample the same refresh slot repeatedly.
+After a simulated run, use the printed results directory as follows.
+
+```bash
+python3 tools/HudCueChecks/monado-frames.py /path/to/results
+```
+
+The analyzer aligns the 12-second live interval to Linux monotonic time using
+a start marker and the launch clock offset. It counts each session frame ID
+once, even when the runtime reuses the frame. It checks frame coverage and
+the selected 90 or 120 Hz clock. At 90 Hz, use missed slots to distinguish
+repeats from timestamp jitter around 11.11 ms. Rolling FPS counts unique frames in complete one-second
+windows spaced 100 ms apart. This includes time spent repeating a frame.
+For frames whose wait ended inside the interval, the analyzer also looks for
+a first latch anywhere in the recording. For skipped frames, it checks whether
+the GPU completion signal came after the requested display time and whether
+the first compositor selection after that signal already used the next frame.
+The compositor selects frames before their display times. A GPU signal before
+the display time can still miss that selection. Signal timestamps include host
+fence handling and do not measure pure GPU execution.
+The windows overlap, so the count is a consistency check, not a sample of
+independent observations. Wait return to first latch measures the time between the
+runtime waking the app and first selecting its frame. This excludes physical
+display and tracking latency. To measure the impact of the simulated runtime's
+pacing policy, compare default runs with `U_PACING_APP_USE_MIN_FRAME_PERIOD=1`
+in the launch environment. Keep runtime policy fixed across mod comparisons.
+The launcher records selected overrides in xr-policy.txt. With the minimum
+period enabled, test either `U_PACING_APP_MIN_MARGIN_MS=4` (default 2 ms)
+or `U_PACING_APP_IMMEDIATE_WAIT_FRAME_RETURN=1` separately. The latter
+removes the simulated wait delay and may increase queue latency. Compare
+wait-to-latch percentiles alongside throughput. Repeated selections are
+classified by the immediate successor's submission and GPU signal times.
+These runtime controls apply only to the test process.
+
+Use `NOVR_PERF_SURVEY=support` to estimate where the cloud raymarch's
+early density branch can reject the 3D shape lookup. After timing, the
+probe reads the live weather coverage texture and profile LUT. It takes
+separate channel maxima over blocks with a bilinear border, including
+the weather texture seam. The minimum exponent in a band bounds the
+blend from above. Only a negative upper bound with 0.001 headroom
+qualifies. cloud-support.txt includes all-weather-map counts and a
+96×96 ray grid per eye. Compare the fixed 30 m lattice with the
+perspective model using the High preset's active viewport, step limit,
+distance cap and stride. The latter models projected footprint, jittered
+phase alignment and remaining step budget. `runInteriors` excludes one
+sample at each end of each vacant run. `eligible16` counts aligned stock
+iterations eligible for stride 16 if its cap were lifted.
+
+For the 128² grid the survey also samples 24×24 groups of adjacent 8×4
+pixels. Each group iteration counts once while any ray is active.
+`activeClear` requires all continuing rays to land in vacant cells.
+`all32Clear` also requires every ray to be active. `all32InRuns8Plus`
+counts those iterations in streaks of eight or more. Pixel groups only
+approximate hardware scheduling. Neither model includes scene depth,
+opacity termination, local deformation or lens masks. The counts describe
+candidate regions. Haze and lighting can still contribute there.
+
+### GPU replay of cloud density support
+
+The High `support` survey also writes a private `support.bin` to the results
+directory for the stock 128² weather texture and 64-entry profile. It includes
+game data. Keep it local. On Linux with EGL and hardware OpenGL 4.5, run from
+the checkout with `RESULTS` pointing to that directory.
+
+```bash
+src=tools/HudCueChecks/cloud-replay
+g++ -O2 -Wall -Wextra -std=c++17 "$src/replay.cpp" -lEGL -lOpenGL -o "$RESULTS/replay"
+"$RESULTS/replay" "$src/support.comp" "$RESULTS/support.bin"
+```
+
+Each timed dispatch processes both 759² eyes. Modes 0–3 run in alternating
+forward and reverse order with 120 GPU queries per variant after warmup.
+
+| Mode | Work |
+|---|---|
+| 0 | Reference adaptive steps, weather and profile lookups |
+| 1 | Check a 16-band mask before every density support evaluation |
+| 2 | Also combine four consecutive same-stride steps in one vacant cell |
+| 3 | Search backward for a safe upper distance on upward rays, then run the original loop up to that limit |
+| 4 | Untimed positive control that suppresses nonzero results |
+
+The mask is built during capture. Mode 3 intersects four adjacent columns
+for each segment, keeping the original endpoint for step sizing and allowing
+early exit only past any potential haze or fog. It may reduce the reported
+step count. The omitted counter only counts in-loop filters in modes 1 and 2.
+Check both eyes for the same number and per-ray rolling fingerprints of
+nonzero samples, including their indices. The positive control must disagree.
+A forced full-height atmosphere checks that mode 3 restores all iterations.
+
+These are synthetic traversal costs with captured inputs. They include mask
+reads and fingerprint computation but exclude mask generation, scene depth,
+opacity termination, shape noise, lighting, haze integration and compositing.
+The comparison does not establish Unity frame-time gains or image equivalence.
+
+### Replay with scene depth and stock opacity
+
+Run `NOVR_PERF_SURVEY=cloudcapture` with `NOVR_SIMULATED_MOTION=1`
+and the 3036² High simulated XR profile. After the 12-second timing window
+the game captures two moving cockpit poses and four weather overrides.
+The temporary capture pass reads both world depth and cloud RGBA before
+the render graph releases them. Only the sampled depth and cloud alpha
+are kept in `clip0.bin` and `clip1.bin`. Use the actual conditions in each
+`cloud-support.txt` because the game continues evolving the weather.
+Compile the executable as above. After the game exits, run
+
+```bash
+bash tools/HudCueChecks/cloud-replay/run-matrix.sh "$RESULTS" "$RESULTS/replay"
+```
+
+For a single case, append `depth` or `transmitting` to the replay command
+with a snapshot path such as `$RESULTS/flight/support.bin`. Both use the
+captured reversed depth, near/far planes and the game's far-plane fade.
+The D3D11 captures start with the bottom row. The density model checks
+the fraction of stock pixels above 1% alpha with no support where weather
+haze is off, separating rays that intersect the low fog layer. A 1% mismatch
+rate fails this alignment check. Algorithm comparisons still require zero
+fingerprint discrepancies.
+
+The stock shader writes alpha one when transmittance falls to 0.008 or
+below. Its final alpha cannot locate that event along the ray. The depth
+scenario charges the full depth-clipped trace. The transmitting scenario
+removes saturated rays from both paths entirely. Neither measures the
+exact stopping distance or bounds GPU time. Different poses and weather
+are independent snapshots. Compare algorithms within each snapshot only.
+
+### Moving cloud history
+
+Set `NOVR_PERF_SURVEY=cloudhistory` with `NOVR_SIMULATED_MOTION=1` at
+3036² per eye. After timing, the harness stores twelve consecutive pairs
+of 759² cloud RGBA16F and scaled scene depth textures before reading them
+back. Allow about 160 MiB each of GPU memory and local disk space. Keep
+the binary captures local. Run `python3 tools/HudCueChecks/cloud-replay/history.py RESULTS`.
+The test discards three quarters of each eye's samples in a four-phase
+cycle, reconstructs them and compares opacity against the original pixels.
+It reports frames 5–12 over the union of cloud and trail pixels. All
+modes preserve fresh samples. History uses per-eye rotation with no
+assumption of shared stereo data. Depth rejection uses a scaled depth
+copy. The test excludes cloud parallax, wind and final scene compositing
+from its motion model. It measures reconstruction error, not GPU savings.
+
+### Cockpit occlusion
+
+Use `NOVR_PERF_SURVEY=occluders` in a stationary XR cockpit with merged
+post processing. Run `python3 tools/HudCueChecks/check-color-trial.py --review RESULTS`.
+The survey compares six timing windows, checks per-eye view and projection
+alignment, then saves reference and trial images for each eye. Choose one
+of the following configurations.
+
+* Default stationary trial draws the Ifrit panel with a closer clip plane.
+  Add `NOVR_PANEL_PREPASS=1` to also submit it into sampled scene depth.
+  The separate moving `NOVR_COCKPIT_OCCLUSION=1` switch exercises the
+  original panel patch with world clipping.
+* `NOVR_COCKPIT_COVERAGE=1` draws the cockpit camera's opaque DepthOnly
+  renderer list into the world's multisample depth attachment before
+  world opaques. The sampled depth used by clouds is unchanged. Test other
+  aircraft with `NOVR_PERF_AIRCRAFT=FS-12` or `CAS1`. Check `fleet.txt`
+  for prefab names and `panel.txt` for active materials. For motion runs
+  unset the survey, set `NOVR_SIMULATED_MOTION=1` and compare coverage 0
+  and 1 with all other inputs fixed. Check unique frames and tail intervals
+  with `monado-frames.py`.
+
+Untimed exposed and masked controls hide cockpit opaques to reveal the
+magenta background. Glass, cloud compositing and existing world geometry
+affect that image, so the changed area only estimates the effect. Separate
+untimed captures clear the cockpit background to zero and save alpha before
+and after transparencies as raw little-endian half floats per eye. Use
+`NOVR_PERF_SURVEY=cockpitalpha` to measure the cost of RGBA16F alone.
+The coverage timing runs keep the stock packed HDR format. Use
+`NOVR_HUD_WORK_BASE` with an existing absolute directory if the temporary
+filesystem lacks space for the private prefix and captures.
+
+### Cloud integration trials
+
+Use `NOVR_PERF_SURVEY=cloudmask` for a stationary 3036² multipass
+D3D11 cockpit with merged post and clear-air optimization. Both arms
+run cockpit coverage. The experimental arm copies the world prepass
+depth, rasterizes cockpit depth into the copy with a fresh renderer
+list, and supplies the private texture to the game's cloud raymarch
+and composite only. The overlay and transparent passes retain the
+original inputs. Run `check-color-trial.py --review RESULTS` to compare
+the pass order, final eye images and 759² per-eye samples of depth and
+cloud opacity in `reference` and `skip`. The sky fraction measures
+newly blocked samples across the whole grid, not GPU time saved.
+Set `NOVR_CLOUD_MASK_DIRECT=1` to include a third stationary arm that
+writes to the original sampled depth immediately before the raymarch.
+Three balanced rounds exercise each mode first, second and third. The
+checker compares both masked depth grids and opacities exactly, then
+reports final RGB differences against each path. Later transparent
+effects can observe the modified depth in this mode. Check glass edges
+and effects against the copy and the unmasked reference.
+For paired moving runs unset the survey and use
+`NOVR_COCKPIT_COVERAGE=1 NOVR_SIMULATED_MOTION=1` with
+`NOVR_CLOUD_MASK_LIVE=reference` and then `active`.
+Use `NOVR_PERF_AIRCRAFT=EW1` for an overhead console or `FS-12`
+for open sky. Keep `NOVR_CLOUD_MASK_DIRECT` identical on both moving
+runs, with 1 selecting in-place writes for the active arm. This
+experiment has no gameplay toggle.
+
+Use `NOVR_PERF_SURVEY=empty` to time an artificially empty vertical
+profile. empty-costs.txt compares normal clouds, a black profile LUT,
+that LUT with one integration step allowed, and omission of the raymarch.
+The composite is disabled in each comparison arm. Outer controls restore
+the complete image. The stock material properties are populated on each
+draw. A one-step cap can change sample positions and haze. This comparison
+estimates the cost of traversing the empty slab and does not preserve
+the original picture. Neither survey changes normal gameplay.
+
+Use `NOVR_PERF_SURVEY=breakdown` for a matched raster, cloud and post
+comparison with the same build, lighting, stationary pose, mirror and eye
+targets. The game clock stays frozen across all three surveys after the live
+sample. Run `python3 tools/HudCueChecks/render-breakdown.py /path/to/results`.
+It checks the sample counts, both-eye callbacks and scissor counts before
+computing differences of mean GPU times. Compare each change against the
+variation between its reference windows. Removing a pass can change later
+work, bandwidth and GPU overlap. These changes cannot be added into an
+exclusive frame profile. The cloud depth and bloom endpoints have one window
+each. The HUD measurement only covers the merged HUD pass after bloom.
+The mean uses all reference windows. Forward and reverse columns compare
+each sweep to its outer control. The raster sweep includes an extra middle
+control in the mean. A one-pixel scissor keeps draw submission and much
+of the geometry work but changes fragment coverage and downstream work.
+If GPU timestamps are incomplete, repeat the full affected group with
+`NOVR_PERF_SURVEY=clouds` or `NOVR_PERF_SURVEY=post`. Supply its directory
+as `--cloud-repeat PATH` or `--post-repeat PATH`. The checker compares
+hashes, XR flags, camera settings and scene summaries. Inspect the repeat's
+reference times for drift before interpreting small differences.
+
+Use `NOVR_PERF_SURVEY=cockpitdepth` in a stationary simulated XR flight
+with merged cockpit post processing. Run `check-color-trial.py --review RESULTS`
+to compare the stereo images and verify that only the two cockpit depth
+copies disappear. An explicit camera request must restore both copies.
+`cockpit-shaders.txt` lists shaders on matching scene layers, including
+inactive renderers. Inspect transparent effects separately. For moving
+comparisons omit the survey and run with `NOVR_SKIP_COCKPIT_DEPTH=0` and
+`NOVR_SKIP_COCKPIT_DEPTH=1`. The second run requires one override per stack
+on every measured frame. Compare delivery with `monado-frames.py`.
+
+For independent cloud integration tests use `NOVR_PERF_SURVEY=cloudsteps`,
+`cloudspacing` or `cloudstride` at 3036² with the stock High preset,
+without simulated motion. Each changes one parameter. The first reduces
+the maximum sample count from 1024 to 384. The second changes base spacing
+from 30 to 40 m. The third raises the maximum adaptive stride from eight
+to 16. All retain the 759² grid and stock extinction volume. The comparison
+checker verifies the controls and both-eye inputs across six timing and
+four image windows. Use `check-color-trial.py --review RESULTS` to locate
+changes before comparing the native-size skies and terrain boundaries.
+
+For live spacing comparisons use `NOVR_TEST_CLOUD_SPACING=30` and
+`NOVR_TEST_CLOUD_SPACING=40` in separate moving XR flights at 3036²,
+with the same property observer in both runs. The harness verifies 759²
+per eye at stock resolution or 380² with NOVR_CLOUD_RUNTIME=active.
+Compare GPU time and monado-frames.py results independently.
+
+For the active path add NOVR_PERF_SURVEY=cloudhistory for twelve moving
+stereo pairs after timing. Each view repeats the original 759² trace at
+30 m and the game composite on a resolved copy of pre-cloud scene color.
+The normal draw still supplies the runtime color and history. Inspect
+with `python3 tools/HudCueChecks/cloud-replay/motion.py RESULTS`.
+history-blend.bin stores 1518² packed HDR in frame, eye, stock/runtime
+order. The blended sample precedes cockpit overlays and post-processing.
+The scene copy resolves MSAA, so expect small differences on boundaries.
+Check background agreement before evaluating cloud detail. The extra
+draws affect capture cadence. Never use those frames for timing.
+
+To isolate the cost of the conditional second sunlight density sample,
+run active 3036² reconstruction with NOVR_TEST_CLOUD_SPACING=30 and
+NOVR_TEST_FAR_SUN=stock or omit. The observer requires the original
+far sun flag to be enabled on both views throughout timing. Omit clears
+only that flag on the packed grid and can change lighting. The summary
+compares the maximum upward path through the layer with the near light
+distance. This indicates eligibility only, not how many samples take
+the branch. Keep weather, motion and survey settings matched.
+
+Use `NOVR_PERF_SURVEY=cloudscale` in a stationary D3D11 multipass XR
+flight at 3036² with the quarter-scale stock preset to quantify cloud
+sampling cost. The harness temporarily patches only the cloud color
+descriptor read, alternating 759² and 607² for each eye. It checks
+both viewports throughout timing and writes cloud-viewports.txt.
+Use check-color-trial.py --review for the final RGB images. This
+changes cloud detail, so treat it as a cost probe. It leaves the
+gameplay renderer, extinction volume and user configuration alone.
+
+`NOVR_PERF_SURVEY=clouds` measures cumulative omissions of the composite,
+raymarch and depth volume in both directions. The three counts in cloud-costs.txt
+include calls intercepted before execution. `NOVR_PERF_SURVEY=volume` toggles
+just the depth volume, records renderers using known consumer shaders and saves
+both views for comparison. A single frozen view cannot establish that omitting
+an effect would be safe across scenes.
+
+Use `NOVR_TERRAIN_RUNTIME=1` with the simulated XR mission-perf profile
+and no other terrain options to check the gameplay setting. The test
+cancels a partial build, then cancels three builds during active worker
+splits. It checks the original renderers and colliders after each cancellation.
+The disposeMs field in terrain-cancel.txt measures main-thread iterator
+disposal, including the wait for the worker and readback buffer cleanup.
+These timings exclude renderer restoration and the later flight interval.
+The test then enables all four quadrants and checks 576 active tiles before the
+live interval. It disables the option after timing and verifies restoration.
+Use `NOVR_TERRAIN_RUNTIME=startup` instead to enable the option through
+the private BepInEx config before loading a map. This arm verifies activation
+and restoration without the mid-build cancellation. The diagnostic comparisons
+below build a separate set for controlled timing.
+
+For a live moving terrain comparison run `mission-perf` twice with
+`NOVR_SIMULATED_MOTION=1`, once with `NOVR_TEST_TILES=reference` and
+once with `NOVR_TEST_TILES=split`. Leave `NOVR_PERF_SURVEY` unset.
+Both runs create the same tile meshes before an additional four-second
+warmup. Only the split arm activates the tiles and hides the original.
+The live probe checks that state on every frame. Compare monado-frames.py
+reports at matching eye and mirror sizes. The bufferBytes field in
+tiles.txt counts vertex and index payloads only, excluding object and
+temporary allocations. The default trial targets terrain2_quadrant1. Add
+`NOVR_TEST_ALL_TERRAIN=1` to both arms to include the other three
+quadrants. This also works for the frozen comparison.
+
+For visual assessment run `check-color-trial.py --review RESULTS`. It
+keeps the render graph, stereo, capture and control checks mandatory.
+Pixel excursions beyond the two reference images by more than 5/255
+identify regions for inspection. The coordinates refer to the raw image
+before vertically flipping the eye readback. Compare the entire scene
+at a normal viewing size and inspect the indicated regions at native
+resolution in both eyes. Check for persistent edge changes, loss of
+detail, lighting shifts, movement artifacts and binocular disagreement.
+An exit code of zero with a review notice still requires visual judgment.
+Omit `--review` for a strict numerical regression check.
+
+Add `NOVR_PERF_GROUND=1` to simulated XR mission-perf for a parked
+cockpit, requiring deployed landing gear. Results include the ground
+fixture label. Keep these separate from the airborne performance runs.
+Use `NOVR_PERF_SURVEY=depthformat` to test removing only the stencil
+channel on the world depth-normal texture while retaining D32 depth.
+Verify the recorded formats in both eyes with check-color-trial.py.
+
+Use `NOVR_CLEAR_AIR=1` in mission-perf to exercise the gameplay setting.
+In flight the test expects depth-only world rendering in both eyes, adds a
+collider at 140 m after timing, checks immediate SSAO restoration and the
+hold interval, then checks that skipping resumes. Rebuild the simulated
+runtime and add `NOVR_SIMULATED_WIDE_RIGHT=1` for an asymmetric projection.
+Only the right outer edge expands to 70 degrees. The test expects an
+expanded radius and places the collider 258 m right and 95 m forward,
+beyond the standard 250 m search. Run again with
+`NOVR_PERF_GROUND=1` for a parked control with SSAO active throughout.
+Add `NOVR_PERF_SURVEY=clearair` without simulated motion to compare the
+setting off and on in six frozen timing windows and capture both eyes.
+Run `python3 tools/HudCueChecks/check-color-trial.py --review RESULTS`
+on each image run. Inspect both eyes and high-difference regions at
+native size. The graph and HUD checks stay mandatory in review mode.
+
+Use `NOVR_AMBIENT_COSTS=1 NOVR_SIMULATED_MOTION=1` for nine six-second
+head sweeps with a fixed aircraft after live timing. Use
+`NOVR_STEREO_DETAIL=1` to include the expanded vegetation bounds.
+Run `python3 tools/HudCueChecks/ambient-costs.py` with the results
+directory to verify the recorded inputs for both eyes and compare
+GPU times. The full arm retains SSAO. The other arms disable SSAO and
+request depth plus normals, early depth alone, or no additional inputs.
+The last arm still copies world depth for later consumers. Differences
+include downstream effects. These diagnostic omissions change rendering.
+Run `NOVR_PERF_SURVEY=ambient` separately without simulated motion for
+the full versus released-input image comparison with check-color-trial.py.
+The image test also captures normals and depth controls with SSAO off
+and a final restored reference. `NOVR_PERF_SURVEY=reconstruct` separately
+requests high quality depth reconstruction from URP. This is only a
+shader compatibility probe. The installed build tested here contains
+only the depth-normal source variant in the SSAO shader's first pass.
+Recording a depth-only pass and Blit SSAO cannot verify reconstruction.
+
+Use `NOVR_TREE_COSTS=1 NOVR_SIMULATED_MOTION=1` in a separate simulated
+XR mission-perf run. Add `NOVR_STEREO_DETAIL=1` for the expanded bounds.
+After the normal live interval, the test pauses flight simulation and
+keeps the headset moving. tree-counts.csv samples the indirect instance
+count asynchronously over one six-second sweep. Capacity is the smaller
+of the visible-position and color buffer lengths. These samples do not
+cover every frame. tree-costs.txt then alternates five six-second sweeps
+with and without the tree draw, retaining culling and color compute.
+The difference includes shadows and downstream effects. Compare each
+omission to both adjacent controls and inspect control drift. Omitted
+draws are diagnostic only and cannot establish acceptable visual quality.
+Use `NOVR_TREE_COSTS=shadows` for seven sweeps including two with only
+tree shadow casting disabled. Run `python3 tools/HudCueChecks/tree-costs.py`
+with the results directory to check sweep coverage and report GPU deltas.
+These reflect the entire frame, including changes to downstream shading.
+
+For a live simulated XR detail survey, set `NOVR_DETAIL_SURVEY=1` with
+`NOVR_SIMULATED_MOTION=1`. The harness records the game's global detail
+planes and eye matrices once per rendered frame, then writes detail-rays.csv
+after the timed interval. For each eye, 64×64 uniform screen samples are
+tested at 90% of the shortest configured tree range. A miss is a sphere
+outside a side plane even with the largest configured tree mesh radius.
+Columns for individual planes overlap. The missed column counts each
+sample once. downwardMissed counts the subset below the horizon. This
+measures geometric coverage, including sky and masked corners. It cannot
+count missing trees, measure actual GPU instance counts or test occlusion.
+
+`NOVR_STEREO_DETAIL=1` sets Stereo Vegetation in the private BepInEx
+config before launch. The gameplay patch replaces the four side
+planes for the main camera using the angular bounds of the two multipass
+XR projections, padded by the largest eye offset. It preserves the
+original depth planes and vegetation range. It can increase visible
+geometry and GPU cost. Check detail-rays.csv against a separate control.
+The timed interval requires one successful update per frame. Leave the flag
+unset for the stock comparison. For a frozen tileviews run with the setting
+enabled the harness also saves stockdetail images at the
+same poses before each reference, both with the original terrain.
+
+Use `NOVR_PERF_SURVEY=tileviews NOVR_TEST_ALL_TERRAIN=1` without motion
+for a separate image check. The harness freezes the camera rig after live
+timing and looks left and right at 75° with 25° down, then 135° right
+with 10° down. The harness also holds the pose before the game's
+DetailRenderer dispatches tree culling in LateUpdate. The later XR
+before-render callback alone can leave trees culled from a different
+direction. The detailCorrection value in views.txt measures the angle
+corrected in the synthetic fixture. Each view must retain the detail
+culling matrix and both eye view-projection matrices
+through two original captures, two tiled captures and a final control
+with the four terrain renderers hidden. Run `check-color-trial.py` on the
+results directory. At least 1% of each eye must change by over 32/255
+in the control. The 5/255 trial tolerance applies to the entire eye.
+The mask only reports where differences occurred. The frustum counts
+in tiles.txt describe the initial forward view during setup.
+Add `NOVR_TERRAIN_PLACEBO=1` to repeat the same sequence without ever
+activating the tiles. The skip and skip2 captures then use the original
+renderers. The final hidden control still runs. Treat this as a test of
+repeatability only. Keep the same pixel threshold in both runs.
+
+Use `NOVR_PERF_SURVEY=tiles` for a frozen stereo terrain culling trial
+after live timing. It partitions each selected quadrant into a 12×12 grid
+by triangle centroid, copying whole triangles and vertex attributes
+without simplification. Reference uses the existing renderer and skip
+uses the tiles. Run `check-color-trial.py` on the results directory.
+The builder requests asynchronous GPU readbacks to native buffers,
+partitions on a worker, then uploads complete tiles with 16-bit indices.
+The original stays active until the renderer switch. In tiles.txt,
+setupMs includes the time spent waiting across frames, mainMs sums
+the timed builder work on the main thread and peakSliceMs is its longest
+individual section between yields. These exclude the renderer scan,
+switch cost and deferred GPU work. The file also gives a bounds-based estimate
+of triangles intersecting either eye, excluding shadow and auxiliary
+views. These are not GPU draw counters. The trial duplicates mesh memory
+and assumes a fixed material and renderer state during the comparison.
+It does not install a gameplay renderer or change collisions.
+
+Use `NOVR_PERF_SURVEY=clusters` for a one-frame CPU simulation of
+triangle routing after live timing. It reads the GPU mesh buffers once per
+distinct accessible mesh, projects each instance through both eye matrices
+and writes aggregate counts to clusters.txt. The sample includes opaque
+world MeshRenderers reported visible by Unity with bounds inside or
+intersecting either eye frustum. It excludes static batches, skinned meshes,
+indirect draws, Unity terrain and unsupported vertex layouts. It does not
+reconstruct vertex shader deformation, occlusion or backface rejection.
+A triangle is small if its projected bounding box fits within 16×16 pixels
+in both eyes without clipping. A group qualifies only when every triangle
+in a contiguous block of up to 128 in a submesh qualifies. The survey
+also tests a local bounding box around each group. It counts the group
+as outside only when rejected by both eye frustums. It checks that no
+fully interior triangle was rejected for either eye. Material and mesh
+names help identify shaders that may move vertices. This is a
+screening test for a possible GPU path, not a performance measurement.
+
+Use `NOVR_PERF_SURVEY=raster` for a frozen comparison of world and cockpit
+color draws at full size, clipped by a 1×1 scissor, or omitted. Inspect
+raster.txt. The 1×1 case still submits geometry. The measured change
+includes coverage, fragment shaders, depth tests, blending, memory traffic
+and changes to downstream passes. Drivers may reject primitives early.
+This does not time the fixed-function rasterizer or include an independent
+measurement of shadow, depth-normal or fullscreen passes.
+
+Use `NOVR_PERF_SURVEY=geometry` for a frozen survey in geometry.txt.
+The four counts correspond to world opaque, world transparent, cockpit
+opaque and cockpit transparent. Each should equal twice the number of
+frames. The survey omits one draw stage at a time, then toggles distance
+sorting with all draws present. It repeats in reverse with controls before,
+between and after. The two numeric sort flags come from the actual
+world and cockpit camera data. Omissions affect subsequent depth tests,
+so the timings include any change in downstream work.
+
+Use `NOVR_PERF_SURVEY=post` for nine frozen windows in post-stages.txt.
+The four call counts cover the final eye blit, post-processed HUD draw,
+color grading and Gaussian bloom respectively. Each must match twice
+the frame count. The test progressively omits their execution in this
+order and restores them in reverse. The graph still allocates attachments,
+clears them and performs resolves. Differences estimate draw cost only.
+The display can show stale frames in these diagnostic windows.
+
+Use `NOVR_PERF_SURVEY=cascades` for nine frozen windows with the stock
+three world shadow cascades. The trial omits one directional shadow draw
+at a time in ascending then descending order, with controls at the
+beginning, middle and end. Check cascade-costs.txt against shadows.txt.
+The atlas and receiver shading stay active. Omitting a populated region
+can change the image. No draws are suppressed during the live sample.
+
+Use `NOVR_PERF_SURVEY=nearshadow` and check-color-trial.py to compare
+the nearest world shadow draw in the frozen flight. For a positive
+control use `NOVR_PERF_SURVEY=caster` in daylight followed by
+`python3 tools/HudCueChecks/check-shadow-caster.py /path/to/results`.
+The test places a lit receiver and a shadow-only cube in front of the
+camera and records four states in both eyes. A pixel counts as erased
+when both caster-present captures agree, differ from the absent capture
+and omitting the draw returns the pixel to its absent value within 5/255.
+An empty report for all 12 views per state despite a visible change is
+a false positive. The test affects only the isolated flight.
+
+Use `NOVR_PERF_SURVEY=allocation` with a larger desktop window than
+the simulated eye target to compare Crop Oversized Cloud Viewport off
+and on. The Direct3D 11 patch retains two extra texels for filtering and keeps
+the backing allocation intact. After timing, the trial clears the target
+magenta before drawing each clipped image. A final control leaves almost
+the entire cloud texture magenta. Verify both eyes and the effectiveness
+of that control with check-color-trial.py. For a live sweep, omit the survey,
+enable simulated motion and compare `NOVR_TEST_FULL_CLOUDS=1` with
+the default. The reported cropped view count should be twice the frame
+count in a supported oversized case and zero for matching allocations.
+Resetting
+the global RTHandle reference size while URP's graph is live can leave
+inconsistent attachments and invalidate timings.
+
+Use `NOVR_PERF_SURVEY=regions` to estimate how much cloud computation could
+be saved behind the instrument panel. The seven frozen windows in
+cloud-regions.txt run full, upper, lower, full, lower, upper and full
+raymarch coverage. Labels identify the omitted half. The composite stays
+off across all windows to avoid reading unwritten pixels. These frames
+cannot be used to validate image quality or live FPS.
+
+For separate queue experiments use `NOVR_TEST_QUEUE_ONE=1` to request one
+queued frame from Unity during the flight or `NOVR_TEST_DXGI_ONE=1` to set
+DXVK's DXGI frame latency to one in the isolated prefix. Confirm Unity's
+before/after value in result.txt or DXVK's effective setting in wine.log.
+
+In the OpenXR harness only, set `NOVR_TEST_INPUT_WAIT=1` to move the
+frame wait before input polling. Leave it unset for the stock render wait.
+Check both `Latency Optimization` lines in Player.log and compare distinct
+first latches with `monado-frames.py`. Unity can report higher FPS while
+more submitted frames go unused. Wait-to-latch starts at a different point
+in each mode and does not measure motion-to-photon latency.
+
+### Cockpit color copy comparison
+
+Set `NOVR_COLOR_TRIAL=1` for the simulated XR profile. The normal live
+measurement runs first. The test freezes the view and alternates the
+Performance setting `Skip Redundant Cockpit World Color Copy` for six
+four-second samples, then records the camera graphs and reads back both
+eyes outside those measurements. It also checks that forcing a camera
+color request still works. A private test config is restored after the run.
+
+Run `python3 tools/HudCueChecks/check-color-trial.py /path/to/results`
+with NumPy and Pillow. It checks that only the two world copies went away,
+that both clipped and unclipped HUD passes remain, and that each trial image
+stays within five RGB levels of the two reference captures at each pixel.
+This checks one frozen daylight flight. Additional mods using the world
+opaque texture without declaring a color input may need the setting off.
+
+### Matched XR camera comparisons
+
+Use `NOVR_PERF_REFERENCE=1` for a live control with the world color copy,
+empty decal, cloud viewport and merged post-processing optimizations off. Leave it unset for the optimized flight. Keep the same
+plugin, game, runtime, pacing policy and settings for both flights. The
+result includes counts of merged camera stacks, cropped cloud views, empty decal
+views and HUD views sharing a visibility calculation. The shared count should be
+twice the number of merged stacks in the standard two-eye cockpit.
+
+For the full experimental comparison, keep `NOVR_STEREO_DETAIL=1`,
+`NOVR_DETAIL_SURVEY=1` and `NOVR_SIMULATED_MOTION=1` in both flights.
+Use `NOVR_PERF_REFERENCE=1` alone on top of these in the control. Replace
+that flag with `NOVR_TERRAIN_RUNTIME=startup NOVR_CLEAR_AIR=1` in the
+optimized flight. Require equal tree range, no missed rays in either eye
+and full stereo detail coverage before comparing delivered frames.
+Use monado-frames.py separately for each directory.
+
+Select one optional trial per launch. Each follows the live measurement with
+six frozen comparisons and separate eye readbacks. The same
+`check-color-trial.py` command checks the expected render graph changes.
+
+- `NOVR_DECAL_TRIAL=1` compares normal rendering with per-eye empty decal
+  detection. It also introduces a mesh decal and a projector in turn after
+  the timed intervals. Check decals.txt for both fallback counts.
+- `NOVR_POST_TRIAL=1` compares the stock post-processing camera with the
+  merged path and checks that camera settings are restored each frame.
+- `NOVR_PERF_SURVEY=hudcull` compares two separate HUD culls against one
+  shared cull within each eye. The merged stack remains active. Both
+  layers retain their own draw lists, projection and depth behavior.
+- `NOVR_STACK_TRIAL=1` switches the three optimizations together. Use the
+  empty free-flight scene so the empty decal path can actually run.
+
+A threshold failure needs inspection even if the process returned zero.
+Compare both reference captures for temporal variation and keep all four
+captures per eye. Keep the simulated headset stationary for these checks.
+
+### D3D11 opaque world coverage probe
+
+Rebuild the private CloudReplay DLL and NOVR together. For the moving
+3036 × 3036 per-eye simulated mission-perf reconstruction trial, set
+`NOVR_REBUILD_LIVE=active NOVR_GPU_TIMERS=1 NOVR_GPU_COVERAGE=1`.
+The probe samples every tenth frame, pairing one normal eye with a
+scissored eye and alternating sides. It also records full/full pairs.
+These frames intentionally have missing world pixels. Exclude them from
+FPS, image quality and whole-frame comparisons.
+
+Run `python3 tools/HudCueChecks/gpu-coverage.py RESULTS_DIRECTORY`.
+IA, VS, clipping input/output and PS percentages compare each eye's
+pipeline statistics with its same-frame partner. The interval includes
+the first world DrawObjectsPass, including any panel occlusion draw.
+Scissoring changes raster coverage and downstream work. Equal vertex
+invocations do not isolate time spent on triangle setup, nor does the
+residual time predict the benefit of reducing polygon counts.
+
+For an intact moving capture leave NOVR_GPU_COVERAGE unset, keep
+NOVR_GPU_TIMERS=1 and run gpu-passes.py. Use a separate timers-off run
+for delivery. NOVR_PERF_SURVEY=treeorder is a frozen comparison of the
+stock tree queue with a queue immediately before terrain. For the
+matching moving reconstruction experiment toggle NOVR_TREE_EARLY=1,
+with both timing probes off and the same reconstruction mode in each run.
+
+### Runtime pass costs and terrain shading
+
+Use NOVR_GPU_TIMERS=1 with NOVR_CLOUD_RUNTIME=active and the matching
+native DLL. The gpu-passes.py report also groups the sampled stereo
+graphs by the 90 Hz time budget. Differences between slow and fast
+samples describe correlations, including waits between markers.
+Only use runs without timers for delivered frame rates.
+
+For a diagnostic breakdown, add NOVR_TERRAIN_RUNTIME=startup,
+NOVR_SIMULATED_MOTION=1 and NOVR_TERRAIN_SHADING=1. The trace supports
+576 Heartland or 558 Inverno tiles. It cycles through the original materials,
+copies in the late opaque queue, and a deliberately plain Lit material
+on the same geometry. Each block measures those modes in forward then
+reverse order. Discard incomplete blocks. This changes the image and
+must never be used to report delivery gains. With NOVR_LATE_TERRAIN=1,
+the first arm uses late terrain, the second uses the stock queue, and
+the plain material uses the late queue. This keeps draw order fixed for
+the material comparison. Use NOVR_INLAND=1 and NOVR_SCENERY_RUNTIME=startup
+to include Inverno roads and fields. Run gpu-passes.py on the completed run.
+
+For a frozen comparison keep the terrain runtime, unset the shading
+probe, motion, timers and cloud runtime, then use
+NOVR_PERF_SURVEY=terrainorder and check-color-trial.py --review.
+For intact moving trials restore the cloud runtime and motion, unset
+the survey and compare NOVR_TERRAIN_ORDER=normal and late separately.
+These settings are confined to the test player.
+
+Use NOVR_LATE_TERRAIN=0 or 1 with NOVR_TERRAIN_RUNTIME=startup for
+the runtime comparison. Leave NOVR_TERRAIN_ORDER and the shading probe
+unset. Both runs check the startup setting, toggle away and back before
+timing, and verify all tile materials and original queues after timing.
+NOVR_PERF_GROUND=1 uses the ground fixture for runway checks.
+
+For an isolated filtering test use the frozen terrainorder setup with
+NOVR_PERF_SURVEY=terrainfilter. This diagnostic copies the mip chains
+on the GPU into private textures and sets their anisotropy to zero.
+Reject the comparison if Player.log reports texture copy or format
+errors. The extra textures are temporary diagnostic allocations.
+With NOVR_LATE_TERRAIN=1 the filtering probe instead checks a single
+shared ColorNoise texture while leaving terrain in queue 2499. The
+Inverno fixture supports active cloud reconstruction and scenery tiles
+in this frozen comparison. Confirm private filter copies=1 in
+terrain-material.txt and compare both eyes with check-color-trial.py.
+
+Set NOVR_CPU_THREADS=1 in a moving isolated Linux XR run to record
+thread-times.csv from the game process writing that run's Player.log.
+Divide cpu_ns by frames from measurement-end.txt and by 1e6 for mean
+scheduled CPU milliseconds per Unity frame. ready_ns records runnable
+queue delay. Off-CPU time alone cannot identify a particular wait.
+Only threads present at both boundaries under the same name are included.
+The main thread is the process leader. UnityGfxDeviceW is the truncated
+Linux thread name. Aggregate worker CPU times overlap in wall time.
+
+For main-loop attribution, use NOVR_CPU_LOOP=1 independently or with NOVR_CPU_THREADS=1
+and run `python3 tools/HudCueChecks/loop-times.py RESULTS`. The isolated
+probe preserves stage order by default. Times represent elapsed
+wall time including sleeps. Nested callback time is separated from the
+enclosing stage. Frame boundaries follow WaitForEndOfFrame and therefore
+split PlayerSendFrameComplete. The analyzer checks physics tick coverage
+against elapsed fixed time and matches contiguous Monado records using
+the marker file and measured clock offset. Treat sub-ms offsets as
+uncertain. The residual around the XR prediction and wait interval does
+not identify the exact blocking primitive. Use monado-frames.py for
+delivery and delays from frame begin and wait return to first compositor latch.
+Prefer frame begin when changing the wait policy. Neither measures headset latency.
+
+With NOVR_CPU_LOOP=1, NOVR_TEST_EARLY_CANVAS=1 moves canvas updates before
+PlayerSendFrameStarted. This failed same-frame HUD tracking in both eyes.
+Keep it diagnostic only. NOVR_TEST_EARLY_CANVAS=prebuild forces an extra
+canvas update there and keeps the final update. Add NOVR_TEST_CANVAS_POSE=1
+to check both eyes after the timed flight. Run
+`python3 tools/HudCueChecks/canvas-pose.py RESULTS` to compare a moving
+magenta marker against its current and opposite projected positions.
+This checks horizontal pose freshness and leaves headset validation outstanding.
+
+For timed flights on NVIDIA GPU 0, NOVR_GPU_LOAD=1 records per-process
+activity including process names with nvidia-smi pmon every second.
+Recheck using `python3 tools/HudCueChecks/gpu-load.py RESULTS`.
+The report excludes boundary samples and checks player sample coverage.
+Concurrent activity can confound comparisons. Sampling may miss short bursts
+and never adjusts reported FPS.
+
+### Flight controls and historical builds
+
+The reference switches above retain code shared by both configurations.
+For a historical comparison use a separate build from the chosen revision
+with just the offline mission driver, menu warmup observer and timing
+probe added. Run both with `NOVR_MATCH_ROUTE=1` on the standard moving
+Inverno route. The measurement starts 15 seconds after air spawn on the
+physics clock. Compare the start and end positions in `route.csv` and
+record any differences. Keep the same game assembly, runtime hash,
+polling policy, scene, quality, resolution, mirror and yaw span. The
+head sweep is continuous and its starting phase may differ between runs.
+
+Use `NOVR_SIMULATED_LOOK_DOWN=1` separately with simulated motion and a
+rebuilt runtime for a side view aimed 45° down with 12° pitch and 40°
+yaw excursions. The harness checks the actual eye camera elevation.
+The two sweeps start near the highest elevation so that the final cloud
+opacity check has a visible horizon. This keeps the aircraft upright.
+
+### Simulated GPU completion timing
+
+Rebuild with `build-simulated-xr.sh` and use the same manifest for both
+legs. Leave `NOVR_SIMULATED_GPU_POLL` unset for the original blocking waits.
+Set it to `1` for a diagnostic run with nonblocking fence and semaphore
+checks and a 250 µs sleep after each timeout. Both paths require completion
+before reporting a successful GPU signal. Leave immediate wait return off.
+The option affects the private Monado runtime only. Use `monado-frames.py`
+to confirm activation and compare unique selections and wait-to-latch
+delay, and `NOVR_CPU_THREADS=1` for the CPU cost. Compare NOVR changes
+within the same runtime policy. A change in the timing of GPU notifications
+can change measured delivery even when the graphics workload is identical.
+
+For the moving 2160² High comparison set `NOVR_MONADO_JSON` to the built
+manifest and `NOVR_REBUILD_DLL` to the matching High CloudReplay.dll.
+From a clean shell at the repository root run these commands separately.
+
+```bash
+export NOVR_MONADO_JSON NOVR_REBUILD_DLL
+export NOVR_HUD_WORK_BASE="$PWD/build-output" NOVR_GPU_LOAD=1
+export NOVR_SIMULATED_STEAM_LINK=1 NOVR_SIMULATED_HZ=120 NOVR_SIMULATED_GPU_POLL=1
+export NOVR_SIMULATED_EYE_SIZE=3036 NOVR_TEST_URP_SCALE=0.71146 NOVR_EXPECT_EYE_SIZE=2160
+export NOVR_PERF_WIDTH=2560 NOVR_PERF_HEIGHT=1440 U_PACING_APP_USE_MIN_FRAME_PERIOD=1
+export NOVR_SIMULATED_MOTION=1 NOVR_INLAND=1 NOVR_STEREO_DETAIL=1
+NOVR_PERF_REFERENCE=1 bash tools/HudCueChecks/run-unity.sh mission-perf
+NOVR_WORLD_COPY=1 NOVR_TERRAIN_CACHE=active NOVR_SCENERY_RUNTIME=startup \
+  NOVR_TERRAIN_RUNTIME=startup NOVR_CLEAR_AIR=1 NOVR_CLOUD_RUNTIME=active \
+  NOVR_FIXED_CLOUDS=1 NOVR_LATE_TERRAIN=1 NOVR_CLOUD_FULL_GRID=1 \
+  bash tools/HudCueChecks/run-unity.sh mission-perf
+```
+
+Compare input hashes, runtime-sha256.txt, aircraft, quality, weather, eye
+dimensions and yaw span before comparing monado-frames.py results. Both
+flights use NOVR with stereo vegetation. This control isolates the combined
+camera, terrain, scenery and cloud options. It cannot measure the historical
+unmodified game or predict Steam Link latency. For a pacing diagnostic
+repeat only the optimized arm with `NOVR_GPU_CADENCE=1 NOVR_GPU_TIMERS=1`
+and toggle polling. Notification intervals shorter than a stereo draw can
+indicate delayed reporting. They do not measure the cost of drawing a frame.
+
+With `NOVR_CPU_LOOP=1`, `loop-times.py` also compares runtime prediction
+for frame N with begin for N−1 and the observed GPU completion for N−2.
+It estimates overlap with the start stage by anchoring the end at wait
+return. The worker records when it observes the signal. These timestamps
+cannot identify the precise GPU finish time or prove a particular lock.
+
+### Canvas rebuild survey
+
+Use `NOVR_CPU_CANVAS=1` with the moving mission-perf profile and
+`NOVR_CPU_THREADS=1 NOVR_CPU_LOOP=1`. The optional canvas.tsv records
+layout and graphic queue appearances by transform before uGUI drains
+the queues. Identically named rows can be different instances. Normalize
+counts by the measured frame count. Queue entries can be culled or skipped.
+The header records callback time after sampling, and sampling overhead,
+both summed across all canvas events. Multiple events can occur per frame.
+Use loop-times.py for the entire PlayerUpdateCanvases stage.
+
+For the separate pitch label image check use
+`NOVR_CHECK_PITCH_FADE=1 NOVR_HUD_TEST_FPS=30 bash tools/HudCueChecks/run-unity.sh mission-canvas-emission`.
+Check the aircraft and visor half-opacity rows in novr-instruments.txt.
+This uses the synthetic camera at the fixture resolution. Each comparison
+brackets a canvas alpha capture with two TMP vertex alpha captures and
+excludes unstable pixels. The usual hide and restore checks still apply.
+
+Pitch-only timing builds can append `-p:NovrPitchTrial=true` to the plugin
+build with deployment disabled. Use the canvas and loop survey above.
+This alternates the two opacity paths in 15-frame blocks. loop-times.py
+reports complete four-block comparisons after omitting two transition
+frames per block. Treat this as instrumentation only.
+
+For line geometry instead, add `NOVR_TEST_PITCH_LINES=1` to that trial.
+This keeps renderer opacity on throughout and alternates VertexHelper
+with the Release path that reuses stroke arrays. PitchSubmit measures
+UpdateGeometry time including canvas submission inside PlayerUpdateCanvases.
+Do not add it to that stage. After timing, the trial compares positions,
+indices, colors, UV channels, normals, tangents and bounds of the final
+ladder mesh built both ways. pitch-lines.txt records its vertex count.
+This is a single mesh sample per flight. Verify pose and display separately.
+
+### Live Linux SteamVR
+
+With the OpenVR development headers and library, compile and sample while
+the game is active. The observer uses a background connection. It does
+not submit frames or create an overlay.
+
+```bash
+g++ -O2 tools/HudCueChecks/steamvr-times.cpp -lopenvr_api -o build-output/steamvr-times
+r=$(mktemp -d build-output/novr-steamvr.XXXXXXXX)
+build-output/steamvr-times > "$r/frames.csv" 2> "$r/status.txt"
+cat "$r/status.txt"
+pgrep -ix NuclearOption.e
+python3 tools/HudCueChecks/steamvr-times.py "$r"
+```
+
+Require the reported scene PID to match the game. Compare equivalent
+workloads at the same refresh rate. Timestamps are compositor vsync
+references. The measured rate counts each frame index with a presentation
+once. GPU times can include other processes and the total includes the
+compositor. These records do not establish physical headset latency.
+
+### Cloud viewpoint and sampling comparison
+
+For the existing 3036-square D3D11 mission-perf fixture, use
+`NOVR_PERF_SURVEY=cloudorigins NOVR_CLOUD_RUNTIME=active NOVR_SIMULATED_MOTION=1`
+with the matching CloudReplay.dll and six-second simulated head sweep.
+After the regular moving flight, the harness freezes simulation time and
+alternates stereo and midpoint rays under rotating and fixed sampling. It
+runs a full sweep per window, then repeats the four windows in reverse.
+Both variants share mutually visible sky and retain per-eye depth. This
+does not reproduce the older whole-image copy.
+
+Run `python3 tools/HudCueChecks/monado-frames.py RESULTS` to inspect the
+live baseline and each individual window. Compare unique latches, tail
+intervals and GPU time within the paired windows. Paused simulation
+excludes normal flight CPU work and cannot establish sustained gameplay
+performance. Use a separate cloudhistory run with motion.py and
+motion.py --check-coverage to assess temporal stability and exposed sky.
+
+The private player yields when a separate game starts. Runs with
+interrupted.txt are invalid, even if Unity already wrote its result.
+
+For the depth alignment trial, build the current native module once and
+use that same DLL for both runs. Set `NOVR_ALIGNED_DEPTH=1` on the trial
+only. With `NOVR_CLOUD_RUNTIME=active`, this stages depth at the projected
+cloud sample for each eye. Expect four dispatches per pair including
+the two reconstruction passes. Check the recorded aligned flag and
+command counts. Compare `cloudhistory` skyline traced-grid alpha,
+blended temporal luminance, eye-exclusive coverage and GPU time at the
+same sampling setting. Little or no cloud on the skyline is inconclusive.
+
+Use `NOVR_PERF_SURVEY=terrainorigins` with `NOVR_INLAND=1`,
+`NOVR_TERRAIN_RUNTIME=startup`, `NOVR_LATE_TERRAIN=1` and
+`NOVR_FIXED_CLOUDS=1` to compare original terrain against late-rendered
+tiles under both cloud viewpoints. Leave NOVR_COCKPIT_OCCLUSION unset for
+the COIN fixture, which has no matching panel. Tile reconstruction and
+restoration happen outside the six-second windows.
+
+SteamVR timing records include coarse headset elevation from each
+rendered pose. Level means within 15 degrees of horizontal in tracking
+space. This cannot classify aircraft attitude, in-game view or terrain
+coverage. Only bands with at least 60 samples have summary timings.
+
+The isolated harness mutes the Unity listener and, with pactl available,
+routes the private Wine player to a temporary silent output. The launcher
+records the output name in results/audio.txt and unloads it on exit.
+Normal game launches keep their own audio settings.
+
+### Stereo occlusion diagnostic
+
+Use the 3036-square moving XR flight profile with
+`NOVR_CLOUD_RUNTIME=active NOVR_TERRAIN_RUNTIME=startup NOVR_PERF_SURVEY=terrainvisibility`.
+For Inverno add `NOVR_INLAND=1` and leave cockpit masking off to measure
+scene depth without the extra cockpit panel. After the live window the
+diagnostic holds simulation time and captures 12 moving stereo pairs of
+scene depth and renderer bounds. Allow roughly 0.9 GB per capture set.
+
+Run `python3 tools/HudCueChecks/terrain-visibility.py RESULTS` and repeat
+with `--pad 8` to check sensitivity to guard bands. A renderer qualifies
+only if its bounds miss the eye frustum or every depth sample in the
+expanded rectangle is nearer than the biased nearest box corner, in
+both eyes. The calculation uses this frame's resolved scene depth.
+It includes other occluders, cannot certify coverage at every MSAA
+sample and does not establish safety under motion or for shadow passes.
+The totals are mesh estimates. Non-terrain counts cover enabled,
+camera-layer MeshRenderers flagged visible by Unity and exclude indirect
+vegetation. No real-time depth readback is proposed.
+
+`NOVR_PERF_SURVEY=scenerycost` on Inverno alternates complete and
+diagnostically omitted road, field and solar farm renderers for six head
+sweeps. Only the initial live window renders the regular flight for FPS
+reporting. Omitted geometry changes depth and shadow work. Read the
+six-window GPU comparison in scenery-costs.txt as a screening test,
+never as savings from a deployable change.
+
+Use `NOVR_PERF_SURVEY=scenerytiles` with the Inverno simulated XR mission
+profile to compare those same three original renderers against spatial
+tiles retaining all triangles. Use the following settings for both variants.
+
+```bash
+export NOVR_INLAND=1 NOVR_CLOUD_RUNTIME=active NOVR_TERRAIN_RUNTIME=startup
+export NOVR_LATE_TERRAIN=1 NOVR_FIXED_CLOUDS=1 NOVR_STEREO_DETAIL=1 NOVR_CLEAR_AIR=1
+```
+
+With `NOVR_SIMULATED_MOTION=1` the simulation pauses for six 6-second
+head sweeps. Compare the GPU means in scenery-costs.txt. With motion
+unset, run `python3 tools/HudCueChecks/check-color-trial.py RESULTS_DIR`
+on the frozen stereo captures. The hidden pair deliberately omits all
+three meshes to check visibility. The prototype builds synchronously
+outside the measured windows and keeps the originals allocated.
+The byte counts cover tile mesh buffers only.
+
+The Linux harness routes its private player to a temporary silent sink
+when pactl is available. Check results/audio.txt for the sink name or
+Unity-only fallback. The test also mutes Unity's listener.
+
+For a smaller scenery trial set `NOVR_SCENERY_SMALL=1` with
+`NOVR_PERF_SURVEY=scenerytiles`. Roads and fields use asynchronous readback,
+worker partitioning, and incremental uploads with 16-bit tile indices.
+The solar farm remains on its original renderer in every variant, including
+the omission control. Inspect scenery-costs.txt for mesh buffer bytes and
+main-thread build times. Temporary readbacks and worker memory are extra.
+Run `python3 tools/HudCueChecks/monado-frames.py RESULTS_DIR` after a
+moving trial to see the initial live window followed by distinct frame
+delivery for each of the six sweeps with the simulation paused.
+
+To test the installed-code path in the private fixture, use the same Inverno
+settings with `NOVR_SIMULATED_MOTION=1 NOVR_SCENERY_RUNTIME=startup` and
+unset `NOVR_PERF_SURVEY` and `NOVR_SCENERY_SMALL`. Run the control without
+`NOVR_SCENERY_RUNTIME`. Both measure 12 seconds of live flight. The active
+run checks 193 tiles, both source renderers, and continued activation during
+timing. Afterwards it disables scenery, starts and cancels a rebuild, enables
+it again, and finally disables terrain to check that both sets restore.
+Confirm the result ends with `scenery tiles active and restored`. Compare
+the two runs with `monado-frames.py` and check for matching yaw, weather,
+render size, stereo settings, and cloud workload in result.txt.
+
+For the terrain distance diagnostic add `NOVR_TERRAIN_DISTANCE=1` to
+the moving Inverno shader trial with active scenery, late terrain and
+GPU timers. The six samples in a block use full terrain, plain beyond
+3 km, plain beyond 10 km, then the reverse. Each switch uses the closest
+point of each tile's world bounds to the camera. The selection is shared
+between eyes and held until the next switch. The distance applies to
+whole tiles, so a tile extending into the near region retains all detail.
+The plain control intentionally discards surface detail. Treat the result
+as a cost estimate only.
+
+For a frozen visual check use the live Inverno startup settings including
+scenery and late terrain with `NOVR_PERF_SURVEY=terrainfar`. Unset motion,
+GPU timers, shading and distance flags. The alternate view uses URP Lit
+with the installed tile base colour, normal and occlusion textures beyond
+10 km. Run `check-color-trial.py RESULTS_DIR --review` and inspect the
+ridge, snow and material transitions. Review mode reports visual failures
+without returning a failing exit code. This probe has no gameplay toggle.
+
+Set `NOVR_TERRAIN_MIPS=1` with the frozen terrainfar survey to retain
+TerrainShader2 and bind private copies of just the smaller mip levels
+for distant detail layers. Micro textures start at 4×4 and macro textures
+at 64×64. The shader, UV scale, snow mask, base colour, normal map for
+the tile, and lighting remain unchanged. The verifier checks the tile
+selection, copy count, pass sequence and texture copy errors before
+reporting differences. No source texture is modified.
+
+### Cloud quality comparison
+
+Use `NOVR_PERF_SURVEY=cloudquality NOVR_CLOUD_RUNTIME=active NOVR_CLOUD_FULL_GRID=1`
+with the matching `NOVR_REBUILD_DLL` and simulated multipass XR for paired
+stock and full-grid cockpit captures. Run `check-color-trial.py RESULTS --review`
+and inspect the eye images vertically flipped. For historical sparse baselines
+the harness sets Experimental Sparse Cloud Samples unless NOVR_CLOUD_FULL_GRID=1.
+Gameplay defaults to the full High grid when reconstruction is enabled.
+
+For motion use `NOVR_PERF_SURVEY=cloudhistory NOVR_SIMULATED_MOTION=1`
+instead, with the same cloud settings. Run `cloud-replay/motion.py RESULTS`
+and repeat with `--check-coverage`. Include a cockpit with eye-exclusive sky.
+An unobstructed skyline alone cannot verify the right-eye mask.
+
+### Surface instancing inventory
+
+Add `NOVR_SURFACE_SURVEY=1` to a simulated mission-perf flight. Run
+`python3 tools/HudCueChecks/surface.py RESULTS`. The snapshot after timing
+includes active MeshRenderers in the world camera mask. The view subset
+requires isVisible and bounds touching either eye frustum. Layer 6 is the
+terrain and scenery subset on Inverno. Repeated slots match mesh, submesh,
+shared material and selected render state, excluding static batches and
+property blocks in the compatible estimate. Identical material repeats
+on the same submesh count once. Procedural indirect batches such as trees
+are separate. LOD, shadow visibility, shader support and SRP batching
+limit what can be inferred about actual frame submissions.
+
+### Wide right cloud probe
+
+Build the matching cloud-replay/d3d11 module. Use 3036² full High runtime
+clouds with NOVR_SIMULATED_WIDE_RIGHT=1, NOVR_SIMULATED_MOTION=1 and
+NOVR_TEST_HORIZONTAL_SKY=paired with GPU timers in pass mode. gpu-passes.py
+checks alternating ten-frame independent/shared/shared/independent blocks.
+Exclude mixed results from FPS comparisons. Use active instead of paired
+for cloudhistory with timers off. The harness enables Experimental Horizontal
+Cloud Sharing in its private configuration. Run motion.py --check-coverage
+and inspect the protected regions. The capture copies shader Load depth to
+history-images.bin after the raymarch. A scaled Blit or a CPU approximation
+can select adjacent depth pixels near silhouettes. For an older module
+without support use NOVR_TEST_HORIZONTAL_SKY=fallback and require zero
+shared views. Use a separate whole-flight active run for delivered frames.
+
+### Distant terrain submission probe
+
+Add NOVR_TEST_SUBMISSION=1, NOVR_CPU_THREADS=1 and NOVR_CPU_LOOP=1 to the
+moving Inverno terrain depth workload. Leave GPU timers off. Run
+`python3 tools/HudCueChecks/submission.py RESULTS` on the completed flight.
+This removes cached terrain in the central two of every four 24-frame
+blocks. Images are incomplete and FPS invalid. The Linux sampler uses
+per-thread schedstat counters over the inner 16 frames, summing like-named
+DXVK contexts. Block boundaries are approximate. Unity main, graphics
+worker and DXVK execution overlap. FinishFrameRendering includes waits.
+Omission changes visibility, depth and CPU pacing, so this estimates
+the scale of the opportunity without predicting GPU-driven savings.
+
+### Opaque world diagnostic
+
+Use the moving Inverno terrain cache workload below with full High clouds,
+GPU timers, startup scenery, active cache and `NOVR_WORLD_COSTS=1`.
+Run `python3 tools/HudCueChecks/world-costs.py RESULTS`. Every 30 frames,
+sample three consecutive stereo opaque passes. The first and last retain
+the entire scene. The middle omits one group or runs unchanged as a control.
+The reported deltas include newly exposed surfaces, view changes and any
+changes in draw ordering. They are neither additive costs nor achieved FPS.
+Pixel shader invocations include helper work. They do not count unique pixels.
+
+`NOVR_WORLD_COSTS=solar` instead alternates the original panel mesh and a
+synchronous 12×12 diagnostic partition. This is isolated from gameplay.
+Leave NOVR_SOLAR_RUNTIME unset in both diagnostic runs.
+
+Use `NOVR_WORLD_COSTS=depth` for the near terrain depth diagnostic instead.
+It adds a depth draw in the middle frame of each test triplet. This mode
+allows active solar tiles. Shader invocation counts include the new draw.
+Leave NOVR_TERRAIN_PRIME unset for this test.
+
+### Inverno terrain depth
+
+For moving gameplay comparisons, start with the same full High moving Inverno
+workload, active solar tiles, active terrain cache and GPU timers. Compare
+the default against `NOVR_TERRAIN_PRIME=1` using monado-frames.py and
+gpu-passes.py. Check for two terrain depth views per Unity frame with
+the option enabled and zero in the control.
+
+To isolate per-eye culling, keep `NOVR_TERRAIN_PRIME=1` on for both runs.
+Use `NOVR_LOW_INLAND=bounds NOVR_INLAND_CLOSE=1 NOVR_MATCH_ROUTE=1`.
+Set `NOVR_TEST_ALL_PRIMES=1` only for the control. In the moving window
+`terrain depth draws=submitted/candidates` should show equal counts in
+the control and fewer submissions with culling. Compare GPU times separately
+from draw counts.
+
+For the isolated stereo image comparison unset NOVR_SIMULATED_MOTION,
+NOVR_TERRAIN_CACHE, NOVR_TERRAIN_PRIME and NOVR_GPU_TIMERS. Use
+`NOVR_PERF_SURVEY=terraindepth`. This builds the distant cache and switches
+only the depth setting in a frozen scene. Run check-color-trial.py on the
+results. Repeat with NOVR_PERF_WATER=1 for the carrier and coastline.
+
+### Inverno solar tiles
+
+Use the moving full High terrain cache workload with scenery enabled,
+GPU timers and `NOVR_SOLAR_RUNTIME=reference`, then repeat with
+`NOVR_SOLAR_RUNTIME=active`. Both build and retain all the solar buffers.
+Only the active run draws the partitioned panels. Check the activation
+message in Player.log, result.txt, gpu-passes.py and monado-frames.py.
+The isolated player toggles solar tiles off after timing to check restoration.
+The gameplay option requires terrain tiles and is independent of road tiles.
+Budget 63 MiB of additional mesh buffers plus temporary readback and worker
+memory. The original mesh stays available for fallback.
+
+For the frozen comparison use active solar tiles, remove NOVR_GPU_TIMERS,
+NOVR_TERRAIN_CACHE and NOVR_SIMULATED_MOTION, then add
+`NOVR_PERF_SURVEY=solartiles`. Run check-color-trial.py on the results.
+The diagnostic places the camera over a dense section of the solar farm,
+retains both eye projections and hides the panels for the final control.
+Treat timings at this synthetic viewpoint separately from flight.
+
+### Stereo GPU cadence
+
+For a moving mission-perf run with the native timer DLL, set
+`NOVR_GPU_TIMERS=1 NOVR_GPU_CADENCE=1`. Run `monado-frames.py RESULTS` on
+the output. This replaces sampled pass timings with two GPU timestamps per
+frame in `gpu-cadence.csv`, from the first world graph through the second
+cockpit final blit. Intervals across 64-frame query boundaries are excluded.
+The gap between graphs can include mirror work, submission and synchronization.
+It cannot measure GPU idle time in isolation. Compare against unique compositor
+latches and wait-to-latch delay before interpreting a faster graph as a gain.
+
+### Low flight over water
+
+Use a moving simulated Inverno High run with startup terrain and scenery,
+late terrain, stereo vegetation, clear air, world depth copy and full High
+clouds. Keep the terrain cache off for this fixture. Set
+`NOVR_PERF_WATER=1 NOVR_GPU_TIMERS=1 NOVR_SIMULATED_STEAM_LINK=1 NOVR_SIMULATED_HZ=90`
+and compare `NOVR_LOW_SEA=reference` and `NOVR_LOW_SEA=vertical` in both orders.
+The profile starts at a 260 m offset. The reference uses the full sphere
+radius to test sea level. Gameplay uses the downward extent of both eyes
+at the SSAO cutoff and the full sphere for nearby colliders.
+Run monado-frames.py on each result. It also verifies the two eye depth
+paths in gpu-passes.py. Require a descent through the cutoff, immediate
+restoration in both eyes and a half-second hold before skipping again.
+
+For visual checks keep vertical mode, remove motion and GPU timers and
+set `NOVR_PERF_SURVEY=clearair`. The higher 295 m start leaves the frozen
+view inside the radial bound and above the downward bound. The harness
+compares each rule and checks a nearby collider. Run check-color-trial.py
+and review any changed pixels in both eyes.
+
+### Low flight over Inverno
+
+For the moving High 2160² profile above add `NOVR_GPU_TIMERS=1` and
+compare `NOVR_LOW_INLAND=sphere` with `NOVR_LOW_INLAND=bounds`.
+Both start 165 m below the normal route. Use `NOVR_INLAND_CLOSE=1`
+on both for the lower control at 260 m below normal. The sphere is
+the original collider query. The bounds path refines positive hits
+with the box enclosing both eyes and the same 75 m margin. The
+harness checks each skipped eye's actual view corners at 100 m.
+Run monado-frames.py to verify both GPU depth paths against inland.csv.
+
+For the image comparison use bounds without motion, GPU timers or
+the close control. Add `NOVR_PERF_SURVEY=clearair`. The aircraft
+freezes before the obstacle and hold checks. Run check-color-trial.py
+on the result and inspect both eyes. The reference must encounter
+nearby geometry while the bounds mode clears.
+
+### Terrain vertex format trial
+
+Use the matched Inverno flight with `NOVR_MATCH_ROUTE=1` and the close
+control above. Keep `NOVR_SOLAR_RUNTIME=active` fixed when testing terrain
+formats. To measure the solar tiles alone leave packing unset and compare
+`NOVR_SOLAR_RUNTIME=reference` with `active`.
+
+`NOVR_TERRAIN_PACK=1` tests 36-byte terrain vertices. Positions and UVs
+stay at float precision. Normals and tangents use signed normalized
+16-bit components. Compare the activated buffer size in Player.log.
+The default is the original 48-byte layout.
+
+`NOVR_TERRAIN_PACK=paired` holds both meshes in memory. For motion
+enable GPU timers and run gpu-passes.py. The 558 mesh filters switch
+five frames away from samples, in groups of original, packed, packed,
+original. Exclude mixed flights from delivery measurements. For the
+six frozen timing windows and eye captures disable motion and GPU
+timers and run check-color-trial.py. Keep packed and original results
+separate from the historical reference.
+
+### World depth copy
+
+For two live runs use the same plugin and native DLL with
+`NOVR_CLEAR_AIR=1 NOVR_INLAND=1 NOVR_SIMULATED_MOTION=1 NOVR_CLOUD_RUNTIME=active NOVR_CLOUD_FULL_GRID=1`.
+Change only `NOVR_WORLD_COPY` from 0 to 1. Run `monado-frames.py RESULTS`
+for unique latches and near-geometry fallback. Run `NOVR_GPU_TIMERS=1` separately
+for pass attribution with `gpu-passes.py RESULTS`. With cockpit occlusion enabled
+on Heartland Multirole1, the two world views should keep independent depth
+and issue zero copy requests. For Inverno COIN with both options enabled,
+set `NOVR_EXPECT_NO_PANEL=1` to assert missing panel, zero masks and
+one world depth copy per clear eye. This flag only changes test expectations.
+
+For frozen water comparisons, unset NOVR_SIMULATED_MOTION and NOVR_WORLD_COPY.
+Use `NOVR_PERF_SURVEY=worldcopy NOVR_PERF_WATER=1` with Inverno.
+Check mission-progress.txt for AssaultCarrier1, inspect both eyes with
+`check-color-trial.py RESULTS --review` and look for changes at the hull,
+shoreline and mountain edges. The harness moves the air start behind the
+carrier and retains the standard clear-air eligibility checks.
+
+### Distant Inverno colour cache
+
+This is an isolated D3D11 experiment. Keep the scenery, late terrain, clear air,
+world depth copy and full High cloud settings fixed. For the frozen
+`NOVR_PERF_SURVEY=terrainfar` check, set `NOVR_TERRAIN_BAKE=1` and leave
+`NOVR_TERRAIN_MIPS` unset. The Universal 2D pass draws each original mesh
+into UV space. The distant Lit material uses that colour plus the tile normal
+and occlusion textures. Check both eyes with `check-color-trial.py RESULTS --review`.
+Inspect snow, shadows and seams. This changes distant surface shading.
+
+* The full 2048 maps occupy about 341 MiB including mip levels.
+* `NOVR_BAKE_COMPACT=1` downsamples to 1024 before generating mips, about 85 MiB.
+* `NOVR_BAKE_BC1=1` retains 2048 texels per side in DXT1, about 43 MiB.
+  The two options are mutually exclusive. Readback and compression are
+  synchronous diagnostic work outside the measurement windows.
+
+For a moving pair, unset NOVR_PERF_SURVEY and add `NOVR_SIMULATED_MOTION=1`,
+`NOVR_GPU_TIMERS=1` and `NOVR_BAKE_LIVE=reference`, then repeat with
+`NOVR_BAKE_LIVE=active`. Both arms build the maps and update distance
+selection every ten frames. The active arm binds cached colours beyond
+10 km at startup, retains full detail inside 10 km and requires 10.5 km
+to switch back to cached colours. Check gpu-passes.py and monado-frames.py
+on each result. Zero switches means a transition still needs testing.
+
+### Gameplay terrain cache verification
+
+The gameplay controller uses one sRGB staging texture and a BC1 worker. Keep
+NOVR_TERRAIN_BAKE, NOVR_BAKE_LIVE and other diagnostic shader substitutions
+unset. Use Inverno startup terrain, late terrain, scenery, clear air,
+world depth copy, stereo vegetation, full High cloud reconstruction and
+the simulated 3036-square eyes. The tests enable the configuration after
+the normal queue checks, leaving the player's settings unchanged.
+
+* Frozen comparison uses `NOVR_PERF_SURVEY=terraincache`. Add
+  `NOVR_TERRAIN_CROSSING=1` to resume flight and capture the first
+  visible return to full detail at 10 km. The three captures freeze
+  the same view and change only that tile. Run check-color-trial.py
+  with --review. The crop is specific to the forward Inverno route.
+* For departure use `NOVR_TERRAIN_CROSSING=outbound` instead. The harness
+  waits for the visible inbound transition, freezes time and moves the XR
+  camera away from that tile in 5 m steps until the gameplay cache switches
+  back to distant shading at 10.5 km. Aircraft position stays fixed.
+  It captures near, far, near again and a hidden tile control per eye.
+  Check tile-switches.txt and run the same review command. The hidden
+  control isolates visible terrain even when the renderer reports a tile
+  behind the cockpit as visible. This compares materials at the transition
+  distance. It does not assess motion or latency in a headset.
+* Moving runs use `NOVR_SIMULATED_MOTION=1 NOVR_GPU_TIMERS=1` without
+  NOVR_PERF_SURVEY. Run once with `NOVR_TERRAIN_CACHE=reference` and once
+  with `NOVR_TERRAIN_CACHE=active`. Both build identical maps before
+  timing. Compare unique frames with monado-frames.py and GPU work with
+  gpu-passes.py. A moving run with zero switches cannot assess popping.
+* Add `NOVR_CACHE_RECOVERY=1` to the active run for post-timing cancellation
+  during GPU readback and worker compression, private snow material
+  invalidation and recovery. Inspect cache-recovery.txt and result.txt.
+
+terrain-cache.txt reports elapsed build time, measured main-thread builder
+slices and whole-frame intervals during setup. The slice excludes GPU work
+and material switching. Do not infer sustained frame delivery from it.

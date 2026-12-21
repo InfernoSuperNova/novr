@@ -1,0 +1,68 @@
+using System.Collections.Generic;
+using System.Reflection.Emit;
+using HarmonyLib;
+using NuclearOption.Effects.VolumetricClouds;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+using NOVR.Diagnostics;
+
+namespace NOVR.VrCamera;
+
+// Change only the scale consumed by the temporary cloud texture descriptor.
+// The game derives both raymarch and reconstruction uniforms from its RTHandle.
+// Never change the shared quality preset or the separate extinction volume.
+internal static class CloudResolutionTrial
+{
+    internal static bool Compact;
+
+    internal static void Install(Harmony patch)
+    {
+        var pass = AccessTools.Inner(typeof(VolumetricCloudFeature), "CloudPass");
+        patch.Patch(AccessTools.Method(pass, "RecordRenderGraph"),
+            transpiler: new HarmonyMethod(typeof(CloudResolutionTrial), nameof(Transpiler)));
+    }
+
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = new List<CodeInstruction>(instructions);
+        var field = AccessTools.Field(typeof(VolumetricCloudQualitySettings), "renderScale");
+        if (field?.FieldType != typeof(float)) return code;
+        int index = code.FindIndex(i => i.LoadsField(field));
+        // Build 27560655 also reads renderScale for the fog eligibility test.
+        // Only patch the value multiplied by Vector2.one for the cloud target.
+        if (index < 0 || index + 1 >= code.Count || !code[index + 1].Calls(
+            AccessTools.Method(typeof(Vector2), "op_Multiply", new[] { typeof(Vector2), typeof(float) }))) return code;
+        code.Insert(index + 1, new CodeInstruction(OpCodes.Ldarg_2));
+        code.Insert(index + 2, new CodeInstruction(OpCodes.Call,
+            AccessTools.Method(typeof(CloudResolutionTrial), nameof(Scale))));
+        return code;
+    }
+
+    private static float Scale(float original, ContextContainer context)
+    {
+        if (original != .25f || !Compact ||
+            CameraStateManager.cameraMode != CameraMode.cockpit ||
+            SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11) return original;
+        var view = context.Get<UniversalCameraData>();
+        var desc = view.cameraTargetDescriptor;
+        if (!view.xr.enabled || view.xr.singlePassEnabled || view.camera != APIBus.MainCamera ||
+            view.camera.targetTexture != null || view.camera.rect != new Rect(0, 0, 1, 1) ||
+            ScalableBufferManager.widthScaleFactor != 1f || ScalableBufferManager.heightScaleFactor != 1f)
+            return original;
+        if (CloudReconstruction.Enabled)
+        {
+            if (CloudReconstruction.Runtime && (!CloudController.Accepts(view) || !CloudReconstruction.TexturesReady ||
+                CloudReconstruction.Failure != null)) return original;
+            if (!CloudReconstruction.Fits(desc.width,desc.height)) return original;
+            if (HudRenderTest.OmitRebuild) return .125f;
+            CloudReconstruction.BeginView(view);
+            CloudReconstruction.Packed = true;
+            if (CloudReconstruction.FullGrid) return original;
+            // Round a half texel up even when RTHandle rounds ties to even.
+            return CloudReconstruction.Adaptive ? .062501f : .125001f;
+        }
+        return Mathf.Min(desc.width,desc.height) < 3000 ? original : .20f;
+    }
+}

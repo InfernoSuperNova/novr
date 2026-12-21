@@ -12,6 +12,11 @@ public class XrPluginOpenXrToggler : XrPluginToggler
 
     protected override XRLoader CreateLoader()
     {
+        OpenXrControllerProfileBootstrap.ConfigureVulkanCompatibility();
+        if (System.Environment.GetEnvironmentVariable("NOVR_TEST_INPUT_WAIT") == "1" &&
+            !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("NOVR_HUD_RENDER_TEST")) &&
+            OpenXRSettings.Instance is { } settings)
+            settings.latencyOptimization = OpenXRSettings.LatencyOptimization.PrioritizeInputPolling;
         var xrLoader = ScriptableObject.CreateInstance<OpenXRLoader>();
         return xrLoader;
     }

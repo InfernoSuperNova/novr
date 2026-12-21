@@ -53,6 +53,7 @@ public sealed class NativeMenuEnvironmentAssetCache : MonoBehaviour
 
     public static NativeMenuEnvironmentAssetCache? Instance { get; private set; }
 
+    internal bool MenuWarmupInProgress => _menuWarmupInProgress;
     public bool HasWaterMaterial => IsAlive(_waterMaterialTemplate);
     public bool HasCloudPlane => IsAlive(_cloudPlaneTemplate);
     public bool HasCloudMaterials => IsAlive(_cloudLayerMaterialTemplate) && IsAlive(_cloudMaterialTemplate);

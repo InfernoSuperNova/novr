@@ -67,6 +67,30 @@ public sealed class XrPerformanceController : MonoBehaviour
         }
     }
 
+    // The stock canopy_int material is on Cockpit (layer 3). CameraStateManager
+    // requests a fresh color texture for it after cockpit opaques. The earlier
+    // inherited world copy is unused. Only change this view's transient request,
+    // leaving explicit camera and ScriptableRenderPass color requests intact.
+    [HarmonyPatch(typeof(UniversalRenderPipeline), "InitializeAdditionalCameraData")]
+    private static class WorldColorCopyPatch
+    {
+        private static void Postfix(Camera __0, UniversalAdditionalCameraData __1, UniversalCameraData __4)
+        {
+            const int cockpitLayer = 1 << 3;
+            if (!__4.requiresOpaqueTexture || __4.renderType != CameraRenderType.Base ||
+                !__4.xr.enabled || __1 == null || __1.requiresColorOption != CameraOverrideOption.UsePipelineSettings ||
+                __0 != APIBus.MainCamera || __0.targetTexture != null || (__0.cullingMask & cockpitLayer) != 0 ||
+                CameraStateManager.cameraMode != CameraMode.cockpit ||
+                ModConfiguration.Instance?.SkipWorldColorCopy.Value != true) return;
+
+            var manager = SceneSingleton<CameraStateManager>.i;
+            var cockpit = manager != null ? manager.cockpitCamRender : null;
+            if (cockpit != null && cockpit.isActiveAndEnabled && (cockpit.cullingMask & cockpitLayer) != 0 &&
+                __1.cameraStack?.Contains(cockpit) == true)
+                __4.requiresOpaqueTexture = false;
+        }
+    }
+
     internal static void RegisterDisplayCamera(Camera camera, bool overlay)
     {
         if (_instance == null) return;
@@ -75,6 +99,7 @@ public sealed class XrPerformanceController : MonoBehaviour
 
     // unscaledDeltaTime describes the previous frame. Group by the previous
     // render decision to compare frame pacing with and without the video pass.
+    private Diagnostics.FrameProfile? _profile;
     private int _frame = -1;
     private bool _videoScheduled;
     private float _videoTime, _otherTime;
@@ -87,6 +112,14 @@ public sealed class XrPerformanceController : MonoBehaviour
         {
             _videoScheduled |= scheduleVideo;
             return;
+        }
+        if (frame != _frame + 1 || ModConfiguration.Instance?.FrameProfiling.Value != true)
+            _profile = null;
+        else
+        {
+            _profile ??= new Diagnostics.FrameProfile(gpuTails: true);
+            if (_profile.Record(Time.unscaledDeltaTime * 1000.0))
+                Debug.Log($"[NOVR.Perf] {_profile.Report()}");
         }
         if (frame == _frame + 1)
         {

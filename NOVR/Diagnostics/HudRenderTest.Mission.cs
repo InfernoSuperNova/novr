@@ -23,6 +23,7 @@ internal sealed partial class HudRenderTest
     private const string AirStartPatchId = "novr.diagnostics.air-start";
     private static Player? _airStartPlayer;
     private static float _groundSpawnAltitude;
+    private static double _airStartTime;
     private static Building? _airStartReference;
     private Unit? _bombReference;
 
@@ -41,11 +42,32 @@ internal sealed partial class HudRenderTest
             yield break;
         }
 
+        if (XrBenchmark && !UnityEngine.XR.XRSettings.enabled)
+        {
+            Finish(false, "OpenXR initialization failed before mission start.");
+            yield break;
+        }
+        // GameWorld skips cameraPivot initialization if the native menu still
+        // has the Encyclopedia scene active when CameraStateManager starts.
+        if (XrBenchmark && VrUi.Native.NativeMenuEnvironmentAssetCache.Instance is { } cache)
+        {
+            cache.EnsureMenuWarmupStarted();
+            while (cache.MenuWarmupInProgress && Time.unscaledTime < startupDeadline)
+                yield return null;
+            if (cache.MenuWarmupInProgress || GameManager.gameState == GameState.Encyclopedia)
+            {
+                Finish(false, "Menu warmup did not restore game state before offline launch.");
+                yield break;
+            }
+        }
         var checkpoint = Path.Combine(_output, "mission-progress.txt");
         MissionGroup.Init();
         Mission? mission = null;
         foreach (var key in MissionGroup.Default.GetMissions())
+        {
+            if (InlandBenchmark && key.Name != "Free Flight - Inverno Highlands") continue;
             if (key.TryLoad(out mission, out _) && mission != null) break;
+        }
         if (mission == null)
         {
             Finish(false, "No installed free-flight mission could be loaded.");
@@ -106,6 +128,22 @@ internal sealed partial class HudRenderTest
         var multirole = types?.Find(type => type != null && type.name.IndexOf("Multirole1", StringComparison.OrdinalIgnoreCase) >= 0);
         if (multirole != null && airbase.CanSpawnAircraft(multirole))
             chooser.SetSelectedType(multirole);
+        var requested = XrBenchmark ? Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") : null;
+        if (!string.IsNullOrEmpty(requested))
+        {
+            var candidate = CockpitOcclusionTrial.InspectFleet(_output, types, airbase.CanSpawnAircraft, requested!);
+            if (candidate == null)
+            {
+                Finish(false, $"Unavailable benchmark aircraft {requested}. See fleet.txt.");
+                yield break;
+            }
+            chooser.SetSelectedType(candidate);
+            if (chooser.GetSelectedType() != candidate)
+            {
+                Finish(false, $"Could not select {candidate.name}.");
+                yield break;
+            }
+        }
         var selected = chooser.GetSelectedType();
         if (selected == null)
         {
@@ -164,6 +202,12 @@ internal sealed partial class HudRenderTest
                     ? $"Cockpit {aircraft.name}, height gain {heightGain:F0}, gear deployed {aircraft.gearDeployed}."
                     : $"Captured stock ground cockpit {aircraft.name}.";
                 File.AppendAllText(checkpoint, "\n" + status);
+                if (Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-perf")
+                {
+                    if (passed) yield return BenchmarkCockpit(aircraft);
+                    else Finish(false, status);
+                    yield break;
+                }
                 if (Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-respawn")
                 {
                     if (!CheckContactDepth(aircraft))
@@ -810,7 +854,22 @@ internal sealed partial class HudRenderTest
         if (player == null || player != _airStartPlayer) return;
         _airStartPlayer = null;
         _groundSpawnAltitude = globalPosition.AsVector3().y;
+        _airStartTime = Time.fixedTimeAsDouble;
         var heading = Vector3.ProjectOnPlane(rotation * Vector3.forward, Vector3.up).normalized;
+        // Keep the carrier and nearby water in the same view for depth-resolve comparisons.
+        // The normal Inverno route moves the camera inland next to a building.
+        if (InlandBenchmark && Environment.GetEnvironmentVariable("NOVR_PERF_WATER") == "1")
+        {
+            float height = Environment.GetEnvironmentVariable("NOVR_LOW_SEA") == null ? 570 :
+                Environment.GetEnvironmentVariable("NOVR_SIMULATED_STEAM_LINK") != "1" ? 350 :
+                Environment.GetEnvironmentVariable("NOVR_PERF_SURVEY") == "clearair" ? 295 : 260;
+            globalPosition += Vector3.up * height - heading * 3600;
+            rotation = Quaternion.LookRotation(heading + Vector3.up * .015f, Vector3.up);
+            startingVel = heading * 100;
+            spawningHangar = null;
+            _airStartReference = null;
+            return;
+        }
         var hq = player.HQ;
         var spawnOffset = Vector3.up * 500;
         _airStartReference = null;
@@ -832,6 +891,8 @@ internal sealed partial class HudRenderTest
                 spawnOffset = horizontal - heading * 2800 + Vector3.up * (500 + Mathf.Max(0, offset.y));
             }
         }
+        if (InlandBenchmark && Environment.GetEnvironmentVariable("NOVR_LOW_INLAND") != null)
+            spawnOffset.y -= Environment.GetEnvironmentVariable("NOVR_INLAND_CLOSE") == "1" ? 260 : 165;
         globalPosition += spawnOffset;
         rotation = Quaternion.LookRotation(heading + Vector3.up * .035f, Vector3.up);
         startingVel = heading * 100;

@@ -14,11 +14,20 @@ internal sealed partial class HudRenderTest : MonoBehaviour
 {
     private string _output = null!;
     private int _renderFps = 1;
+    private bool _benchmark;
 
     private void LateUpdate()
     {
+        // Scene changes can restore the game's mixer settings.
+        if (AudioListener.volume != 0f) AudioListener.volume = 0f;
         // Throttle presentation without slowing fixed-step flight simulation.
         QualitySettings.vSyncCount = 0;
+        if (_benchmark)
+        {
+            Application.targetFrameRate = -1;
+            OnDemandRendering.renderFrameInterval = 1;
+            return;
+        }
         const int updateRate = 60;
         if (Application.targetFrameRate != updateRate)
             Application.targetFrameRate = updateRate;
@@ -29,25 +38,29 @@ internal sealed partial class HudRenderTest : MonoBehaviour
     {
         var output = Environment.GetEnvironmentVariable("NOVR_HUD_RENDER_TEST");
         if (string.IsNullOrEmpty(output)) return false;
+        AudioListener.volume = 0f;
         var root = new GameObject("NOVR HUD render test");
         DontDestroyOnLoad(root);
         root.AddComponent<HudRenderTest>()._output = output;
-        return true;
+        // The simulated OpenXR profile needs the complete production patch and loader path.
+        return !XrBenchmark;
     }
 
     private IEnumerator Start()
     {
         if (int.TryParse(Environment.GetEnvironmentVariable("NOVR_HUD_TEST_FPS"), out var requestedFps))
             _renderFps = Mathf.Clamp(requestedFps, 1, 60);
+        // The OpenXR player must keep calling xrWaitFrame throughout scene loading.
+        if (XrBenchmark) _renderFps = 60;
         Directory.CreateDirectory(_output);
         File.WriteAllText(Path.Combine(_output, "started.txt"), $"{SystemInfo.graphicsDeviceType}, requested render cadence {_renderFps} FPS");
         var profile = Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE");
         if (profile is "mission" or "mission-stock" or "mission-ground" or "mission-native" or "mission-hud" or
             "mission-mesh" or "mission-layout" or "mission-sight-mesh" or "mission-instruments-mesh" or
             "mission-canvas-emission" or "mission-canvas-style" or "mission-map" or "mission-hud-startup" or
-            "mission-novr-startup" or "mission-respawn")
+            "mission-novr-startup" or "mission-respawn" or "mission-perf")
         {
-            yield return RunMission(airborne: profile is not ("mission-ground" or "mission-hud-startup" or "mission-novr-startup" or "mission-respawn"),
+            yield return RunMission(airborne: !GroundBenchmark && profile is not ("mission-ground" or "mission-hud-startup" or "mission-novr-startup" or "mission-respawn"),
                 captureStartup: profile == "mission-hud-startup");
             yield break;
         }

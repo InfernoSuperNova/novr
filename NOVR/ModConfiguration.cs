@@ -25,7 +25,29 @@ public class ModConfiguration
     public readonly ConfigEntry<bool> EnableNativeMenuEnvironment;
     public readonly ConfigEntry<bool> EnableExperimentalSteamVrControllerProfiles;
     public readonly ConfigEntry<bool> LogXrStartupDiagnostics;
+    public readonly ConfigEntry<bool> FrameProfiling;
     public readonly ConfigEntry<bool> VerboseDiagnostics;
+    public readonly ConfigEntry<bool> MergeCockpitPostProcessing;
+    public readonly ConfigEntry<bool> SkipCockpitDepthCopy;
+    public readonly ConfigEntry<bool> CockpitOcclusion;
+    public readonly ConfigEntry<bool> CockpitCoverage;
+    public readonly ConfigEntry<bool> TileTerrain;
+    public readonly ConfigEntry<bool> TileScenery;
+    public readonly ConfigEntry<bool> TileSolar;
+    public readonly ConfigEntry<bool> LateTerrain;
+    public readonly ConfigEntry<bool> CacheTerrain;
+    public readonly ConfigEntry<bool> PrimeTerrain;
+    public readonly ConfigEntry<bool> StereoVegetation;
+    public readonly ConfigEntry<bool> ClearAirOcclusion;
+    public readonly ConfigEntry<bool> CopyWorldDepth;
+    public readonly ConfigEntry<bool> FixedCloudSamples;
+    public readonly ConfigEntry<bool> MonoClouds;
+    public readonly ConfigEntry<bool> ReconstructClouds;
+    public readonly ConfigEntry<bool> HorizontalCloudSharing;
+    public readonly ConfigEntry<bool> SparseCloudSamples;
+    public readonly ConfigEntry<bool> CropCloudViewport;
+    public readonly ConfigEntry<bool> SkipEmptyDecals;
+    public readonly ConfigEntry<bool> SkipWorldColorCopy;
     public readonly ConfigEntry<bool> SinglePassHud;
     public readonly ConfigEntry<float> CockpitHeadForwardOffset;
     public readonly ConfigEntry<float> CockpitHeadRightOffset;
@@ -131,6 +153,12 @@ public class ModConfiguration
             false,
             "Log read-only XR loader, OpenXR runtime, subsystem, and input device state during VR startup.");
 
+        FrameProfiling = config.Bind(
+            "Diagnostics",
+            "Frame Profiling",
+            false,
+            "Log frame percentiles, garbage collections and available Unity CPU/GPU timings every twelve seconds.");
+
         VerboseDiagnostics = config.Bind(
             "Diagnostics",
             "Verbose Diagnostics",
@@ -139,6 +167,133 @@ public class ModConfiguration
             "(controller laser dumps, controller input pose dumps, cursor mode dumps, " +
             "asset-cache waiting messages). Disabled by default for performance — " +
             "enable only when troubleshooting.");
+
+        MergeCockpitPostProcessing = config.Bind(
+            "Performance",
+            "Merge Cockpit Post Processing",
+            true,
+            "Apply the stock PP volumes on the cockpit camera between HUD layers. Disable for mods adding renderers to the PP layer.");
+
+        CockpitOcclusion = config.Bind(
+            "Performance",
+            "Experimental Cockpit Occlusion",
+            false,
+            "Draw the stock opaque instrument panel into world depth to avoid shading hidden scenery in multipass D3D11. Requires merged cockpit post processing.");
+
+        CockpitCoverage = config.Bind(
+            "Performance",
+            "Experimental Cockpit Coverage",
+            false,
+            "Draw opaque cockpit depth before the world in D3D11 multipass XR. Requires merged cockpit post processing. Disable Experimental Cockpit Occlusion first. Leave off with custom cockpits.");
+
+        SkipCockpitDepthCopy = config.Bind(
+            "Performance",
+            "Skip Cockpit Depth Copy",
+            false,
+            "Experimental. Skip the inherited depth texture copy on the merged XR cockpit. Leave off for custom cockpit shaders that sample scene depth.");
+
+        StereoVegetation = config.Bind(
+            "Performance",
+            "Stereo Vegetation",
+            false,
+            "Use both XR eyes when culling cockpit vegetation. Restores missing trees near view edges and may increase GPU cost.");
+
+        ClearAirOcclusion = config.Bind(
+            "Performance",
+            "Experimental Clear Air Occlusion",
+            false,
+            "Skip world ambient occlusion in clear XR flight while retaining early depth. Nearby scenery without colliders may lose contact shading.");
+
+        CopyWorldDepth = config.Bind(
+            "Performance",
+            "Experimental World Depth Copy",
+            false,
+            "With Clear Air Occlusion active in Direct3D 11 XR at 2x MSAA, resolve opaque depth for clouds and water. Cockpit masking retains the separate depth pass. Disable if you see shimmering ridges or water artifacts.");
+
+        TileTerrain = config.Bind(
+            "Performance",
+            "Experimental Terrain Tiles",
+            false,
+            "Split supported stock terrain into cullable tiles on Direct3D 11 in XR. Requires about 162 MiB on Heartland or 184 MiB on Inverno Highlands in extra mesh buffers plus temporary build memory.");
+
+        TileScenery = config.Bind(
+            "Performance",
+            "Experimental Scenery Tiles",
+            false,
+            "Split Inverno Highlands roads and fields for XR culling. Requires Experimental Terrain Tiles. Adds about 38 MiB of mesh buffers plus temporary build memory.");
+
+        TileSolar = config.Bind(
+            "Performance",
+            "Experimental Solar Tiles",
+            false,
+            "Split the Inverno Highlands solar farm for XR culling. Requires Experimental Terrain Tiles. Adds about 63 MiB of mesh buffers plus temporary build memory.");
+
+        LateTerrain = config.Bind(
+            "Performance",
+            "Experimental Late Terrain",
+            false,
+            "Draw terrain tiles after most opaque scenery to avoid shading hidden ground. Requires Experimental Terrain Tiles. Overlapping surfaces may change at equal depth.");
+
+        CacheTerrain = config.Bind(
+            "Performance",
+            "Experimental Distant Terrain Cache",
+            false,
+            "Cache Inverno terrain colour beyond 10 km. Requires Terrain Tiles and Late Terrain. Adds 43 MiB plus temporary buffers. Distant snow and lighting may look different.");
+
+        PrimeTerrain = config.Bind(
+            "Performance",
+            "Experimental Terrain Depth",
+            false,
+            "Draw nearby Inverno terrain depth before opaque scenery in the XR cockpit. Requires Experimental Distant Terrain Cache.");
+
+        MonoClouds = config.Bind(
+            "Performance",
+            "Experimental Mono Clouds",
+            false,
+            "Trace High clouds from the midpoint with per-eye depth in D3D11 cockpit VR. Cloud Reconstruction shares open sky. Without it both eyes trace the full grid.");
+
+        FixedCloudSamples = config.Bind(
+            "Performance",
+            "Experimental Fixed Cloud Samples",
+            false,
+            "Keep sparse cloud rays on the same grid each frame. May reduce shimmer around terrain at the cost of fine cloud detail.");
+
+        ReconstructClouds = config.Bind(
+            "Performance",
+            "Experimental Cloud Reconstruction",
+            false,
+            "Reuse shared sky on the High cloud grid in D3D11 multipass cockpit VR. Requires matching CloudReplay.dll beside NOVR.dll.");
+
+        HorizontalCloudSharing = config.Bind(
+            "Performance",
+            "Experimental Horizontal Cloud Sharing",
+            false,
+            "Reuse overlapping sky across parallel eyes with different horizontal fields of view on the full High cloud grid. Requires Cloud Reconstruction and a matching CloudReplay.dll. May soften cloud edges.");
+
+        SparseCloudSamples = config.Bind(
+            "Performance",
+            "Experimental Sparse Cloud Samples",
+            false,
+            "With Cloud Reconstruction, trace one quarter of the High grid. Faster but can cause blocky edges, shimmer and trails.");
+
+        CropCloudViewport = config.Bind(
+            "Performance",
+            "Crop Oversized Cloud Viewport",
+            true,
+            "Limit cloud raymarching to the active eye area on oversized Direct3D 11 multipass cockpit targets.");
+
+        SkipEmptyDecals = config.Bind(
+            "Performance",
+            "Skip Empty Decal Passes",
+            true,
+            "Avoid decal buffers when the XR cockpit view has no mesh decals or projector groups.");
+
+        SkipWorldColorCopy = config.Bind(
+            "Performance",
+            "Skip Redundant Cockpit World Color Copy",
+            true,
+            "Skip the inherited opaque color copy on the XR world camera in cockpit view. " +
+            "The canopy keeps its own copy. Disable if another mod samples _CameraOpaqueTexture in the world pass.");
 
         SinglePassHud = config.Bind(
             "Performance",

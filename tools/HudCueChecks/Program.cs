@@ -29,6 +29,8 @@ CheckHook("HUDUnitMarkerPatch", "SelectMarker", "HUDUnitMarker", "SelectMarker",
 CheckHook("HUDUnitMarkerPatch", "ScaleTargetInfo", "CombatHUD", "ShowTargetInfo", "PatchPostfixAttribute");
 
 var plugin = Assembly.LoadFrom(Path.GetFullPath(args[1]));
+TerrainBc1Checks.Run(plugin);
+TerrainDepthChecks.Run(plugin);
 var projection = Bind<ProjectCue>("HudCueProjection", "TryProject");
 var radius = Bind<Func<float, float, float, float>>("HudLayoutMath", "InstrumentRadius");
 var contactRadius = Bind<Func<float, bool, float>>("HudCueProjection", "ContactRadius");
