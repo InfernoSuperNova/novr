@@ -60,12 +60,14 @@ internal sealed partial class HudRenderTest
                 yield break;
             }
         }
+        var traceMusic = Environment.GetEnvironmentVariable("NOVR_MUSIC_TRACE") == "1"
+            && Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-perf";
         var checkpoint = Path.Combine(_output, "mission-progress.txt");
         MissionGroup.Init();
         Mission? mission = null;
         foreach (var key in MissionGroup.Default.GetMissions())
         {
-            if (InlandBenchmark && key.Name != "Free Flight - Inverno Highlands") continue;
+            if ((ReplayMode || InlandBenchmark || traceMusic) && key.Name != "Free Flight - Inverno Highlands") continue;
             if (key.TryLoad(out mission, out _) && mission != null) break;
         }
         if (mission == null)
@@ -89,10 +91,14 @@ internal sealed partial class HudRenderTest
                 GameManager.GetLocalPlayer<Player>(out var localPlayer))
             {
                 player = localPlayer;
+                var matchReplay = ReplayMode || (traceMusic
+                    && Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") == "UCAV1");
+                var replayPlane = matchReplay ? Array.Find(Resources.FindObjectsOfTypeAll<AircraftDefinition>(), x => x.name == "UCAV1") : null;
                 foreach (var candidate in FindObjectsByType<Airbase>(FindObjectsSortMode.InstanceID))
                 {
                     var faction = candidate.CurrentHQ;
                     if (faction == null || player.HQ != null && faction != player.HQ) continue;
+                    if (matchReplay && (replayPlane == null || !candidate.CanSpawnAircraft(replayPlane))) continue;
                     if (airbase == null) airbase = candidate;
                     if (candidate.name.IndexOf("boscali_north", StringComparison.OrdinalIgnoreCase) < 0) continue;
                     airbase = candidate;
@@ -128,7 +134,7 @@ internal sealed partial class HudRenderTest
         var multirole = types?.Find(type => type != null && type.name.IndexOf("Multirole1", StringComparison.OrdinalIgnoreCase) >= 0);
         if (multirole != null && airbase.CanSpawnAircraft(multirole))
             chooser.SetSelectedType(multirole);
-        var requested = XrBenchmark ? Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") : null;
+        var requested = ReplayMode ? "UCAV1" : XrBenchmark || traceMusic ? Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") : null;
         if (!string.IsNullOrEmpty(requested))
         {
             var candidate = CockpitOcclusionTrial.InspectFleet(_output, types, airbase.CanSpawnAircraft, requested!);
@@ -167,8 +173,17 @@ internal sealed partial class HudRenderTest
             _airStartPlayer = player;
             patch.Patch(spawn, prefix: new HarmonyMethod(typeof(HudRenderTest), nameof(PrepareAirStart)));
         }
-        var bombMount = airborne ? SelectBombMount(chooser) : null;
+        var bombMount = airborne && !ReplayMode ? SelectBombMount(chooser) : null;
         File.AppendAllText(checkpoint, $"\nBomb mount option: {bombMount ?? "none"}.");
+        if (ReplayMode)
+        {
+            var selector = (LoadoutSelector)AccessTools.Field(typeof(AircraftSelectionMenu), "loadoutSelector").GetValue(chooser);
+            var slider = (UnityEngine.UI.Slider)AccessTools.Field(typeof(LoadoutSelector), "fuelLevel").GetValue(selector);
+            patch.Patch(AccessTools.Method(typeof(LoadoutSelector), "GenerateLoadoutFromDropdowns"),
+                postfix: new HarmonyMethod(typeof(HudRenderTest), nameof(EmptyReplayLoadout)));
+            slider.value = .30f;
+            AccessTools.Method(typeof(LoadoutSelector), "SaveDefaults").Invoke(selector, null);
+        }
         chooser.FlyAircraft();
 
         deadline = Time.unscaledTime + 20;
@@ -190,9 +205,17 @@ internal sealed partial class HudRenderTest
                 if (airborne)
                 {
                     patch.Unpatch(spawn, HarmonyPatchType.Prefix, AirStartPatchId);
+                    if (ReplayMode)
+                        patch.Unpatch(AccessTools.Method(typeof(LoadoutSelector), "GenerateLoadoutFromDropdowns"),
+                            HarmonyPatchType.Postfix, AirStartPatchId);
                     if (aircraft.gearDeployed) aircraft.SetGear(false);
                     yield return new WaitForSecondsRealtime(2);
                     yield return new WaitForEndOfFrame();
+                }
+                if (ReplayMode)
+                {
+                    yield return RenderFlight(aircraft, cameras.mainCamera);
+                    yield break;
                 }
                 SaveMissionFrame(airborne ? "stock-cockpit-airborne" : "stock-cockpit-ground");
                 var cockpit = aircraft.cockpit.rb;
@@ -204,6 +227,12 @@ internal sealed partial class HudRenderTest
                 File.AppendAllText(checkpoint, "\n" + status);
                 if (Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-perf")
                 {
+                    if (traceMusic)
+                    {
+                        yield return new WaitForSecondsRealtime(24);
+                        Finish(true, "Music trace complete");
+                        yield break;
+                    }
                     if (passed) yield return BenchmarkCockpit(aircraft);
                     else Finish(false, status);
                     yield break;
@@ -625,7 +654,7 @@ internal sealed partial class HudRenderTest
         File.AppendAllText(Path.Combine(_output, "mission-progress.txt"), "\nAirborne stations: " +
             string.Join(", ", aircraft.weaponStations.ConvertAll(station =>
                 $"{station.WeaponInfo?.weaponName} (bomb={station.WeaponInfo?.bomb})")));
-        if (Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-layout")
+        if (Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") is "mission-layout" or "mission-gear")
         {
             yield return CaptureNovrGun(combat, gun, startupStatus, false);
             yield break;

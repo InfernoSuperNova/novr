@@ -58,7 +58,7 @@ internal sealed partial class HudRenderTest
         var cockpit = stack?.Find(item => item != null && item.name == NOUIManager.CockpitRendererCameraName);
         var profile = Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE");
         var native = profile == "mission-native";
-        var emitCanvasGeometry = profile is "mission-canvas-emission" or "mission-canvas-style" or "mission-map" or
+        var emitCanvasGeometry = profile is "mission-canvas-emission" or "mission-canvas-style" or "mission-gear" or "mission-map" or
             "mission-novr-startup";
         var instrumentMeshProfile = profile == "mission-instruments-mesh";
         var meshExperiment = profile == "mission-sight-mesh" || instrumentMeshProfile;
@@ -126,6 +126,12 @@ internal sealed partial class HudRenderTest
             combat.ShowWeaponStation(gun);
             yield return null;
             yield return new WaitForEndOfFrame();
+
+            if (profile == "mission-gear")
+            {
+                yield return CheckGearCycle(flight, camera);
+                yield break;
+            }
 
             if (profile == "mission-novr-startup")
             {

@@ -130,6 +130,12 @@ for file in NuclearOption.exe UnityPlayer.dll winhttp.dll doorstop_config.ini st
 done
 export NOVR_HUD_TEST_PROFILE="${1:-fixture}"
 export NOVR_PERF_XR=0
+if [[ $NOVR_HUD_TEST_PROFILE == mission-replay ]]; then
+    cp "$NOVR_REPLAY_INPUT" "$work/results/replay.bin"
+    mkdir -p "$work/player/BepInEx/config"
+    cp "$HOME/.steam/steam/steamapps/common/Proton - Experimental/files/lib/wine/dxvk/x86_64-windows/"{dxgi,d3d11}.dll "$work/player/"
+    cp "$game/BepInEx/config/deltawing.novr.cfg" "$work/player/BepInEx/config/" 2>/dev/null || true
+fi
 if [[ $NOVR_HUD_TEST_PROFILE == mission-perf && -n ${NOVR_MONADO_JSON:-} ]]; then
     if [[ -n ${NOVR_NGFX:-} ]]; then
         [[ ${NOVR_GPU_TIMERS:-0} == 1 && -x $NOVR_NGFX && ${NOVR_NGFX_SUBMITS:-32000} =~ ^[0-9]+$ && -z ${NOVR_CPU_THREADS:-} && -z ${NOVR_QUEUE_LAYER:-} ]] || exit 2
@@ -312,6 +318,7 @@ if command -v pactl >/dev/null && module=$(pactl load-module module-null-sink \
     export PULSE_SINK="$sink"
     printf '%s\n' "$sink" > "$NOVR_TEST_WORK/results/audio.txt"
 else
+    if [[ $NOVR_HUD_TEST_PROFILE == mission-replay || ${NOVR_MUSIC_TRACE:-0} == 1 ]]; then exit 2; fi
     # The Unity test listener remains muted even without PulseAudio.
     printf 'Unity listener only\n' > "$NOVR_TEST_WORK/results/audio.txt"
 fi
@@ -319,6 +326,7 @@ api=-force-d3d11
 if [[ ${NOVR_TEST_VULKAN:-0} == 1 ]]; then api=-force-vulkan; fi
 player=(wine)
 overrides='winhttp=n,b;mscoree,mshtml='
+if [[ $NOVR_HUD_TEST_PROFILE == mission-replay ]]; then overrides="$overrides;dxgi,d3d11=n,b"; fi
 if [[ $NOVR_PERF_XR == 1 ]]; then
     player=("$NOVR_PROTON_FILES/bin/wine")
     export XDG_CONFIG_HOME="$NOVR_TEST_WORK/xr-config" SIMULATED_ENABLE=1 XRT_COMPOSITOR_NULL=1
@@ -379,7 +387,11 @@ export NOVR_TEST_WORK="$work"
 export NOVR_WINDOW_WIDTH=640 NOVR_WINDOW_HEIGHT=480
 display_args=()
 xvfb_args=()
-if [[ $NOVR_HUD_TEST_PROFILE == mission-perf ]]; then
+if [[ $NOVR_HUD_TEST_PROFILE == mission-gear ]]; then
+    NOVR_PERF_WIDTH=${NOVR_PERF_WIDTH:-1920}
+    NOVR_PERF_HEIGHT=${NOVR_PERF_HEIGHT:-1080}
+fi
+if [[ $NOVR_HUD_TEST_PROFILE == mission-perf || $NOVR_HUD_TEST_PROFILE == mission-replay || $NOVR_HUD_TEST_PROFILE == mission-gear ]]; then
     export NOVR_WINDOW_WIDTH="${NOVR_PERF_WIDTH:-3036}" NOVR_WINDOW_HEIGHT="${NOVR_PERF_HEIGHT:-3036}"
     for dimension in "$NOVR_WINDOW_WIDTH" "$NOVR_WINDOW_HEIGHT"; do
         [[ $dimension =~ ^[1-9][0-9]{2,3}$ && $dimension -le 8192 ]] || exit 2
@@ -390,9 +402,10 @@ if [[ $NOVR_HUD_TEST_PROFILE == mission-perf ]]; then
     xvfb_args=(-s "-screen 0 ${width}x${height}x24")
 fi
 export NOVR_TEST_TIMEOUT=90
+if [[ $NOVR_HUD_TEST_PROFILE == mission-replay ]]; then NOVR_TEST_TIMEOUT=2400; fi
 if [[ $NOVR_HUD_TEST_PROFILE == mission-perf || $NOVR_HUD_TEST_PROFILE == mission-hud || $NOVR_HUD_TEST_PROFILE == mission-mesh ||
       $NOVR_HUD_TEST_PROFILE == mission-instruments-mesh || $NOVR_HUD_TEST_PROFILE == mission-canvas-emission ||
-      $NOVR_HUD_TEST_PROFILE == mission-canvas-style ]]; then
+      $NOVR_HUD_TEST_PROFILE == mission-canvas-style || $NOVR_HUD_TEST_PROFILE == mission-gear ]]; then
     NOVR_TEST_TIMEOUT=180
     if [[ ${NOVR_PERF_SURVEY:-} == *breakdown ]]; then NOVR_TEST_TIMEOUT=270; fi
 fi
@@ -456,5 +469,8 @@ if [[ -f "$work/results/result.txt" ]]; then
 else
     printf 'Unity did not report a result. Check Player.log and wine.log in %s.\n' "$work/results" >&2
     exit 1
+fi
+if [[ $code == 0 && $NOVR_HUD_TEST_PROFILE == mission-perf && ${NOVR_MUSIC_TRACE:-0} == 1 ]]; then
+    python3 "$repo/tools/HudCueChecks/check-music.py" "$work/results/Player.log" || exit 1
 fi
 exit "$code"

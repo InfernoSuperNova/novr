@@ -176,7 +176,9 @@ public class UIBehaviorPatcher : NOVRBehaviour
         var wasActive = go.activeInHierarchy;
         go.AddComponent(toAdd);
 
-        if (!wasActive) return;
+        // PositionZeroBehavior only uses Update. Bouncing SceneEssentials here
+        // stops the dynamic music sources scheduled during scene startup.
+        if (!wasActive || toAdd == typeof(PositionZeroBehavior)) return;
         
         Debug.Log($"UIBehaviorPatcher: Deactivating {go.name} for one frame to force lifecycle callbacks");
         go.SetActive(false);

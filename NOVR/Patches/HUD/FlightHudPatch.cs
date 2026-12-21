@@ -13,6 +13,16 @@ internal static class FlightHudPatch
         AccessTools.FieldRefAccess<global::FlightHud, Transform>("cockpitTransform");
 
     
+    // The legacy blink disables both the image and its own HUDApp. The manager
+    // skips disabled apps, so keep the controller running like PhysicalGearIndicator.
+    [PatchPostfix(typeof(GearIndicator), "Refresh")]
+    private static void KeepGearIndicatorUpdating(GearIndicator __instance, Aircraft ___aircraft)
+    {
+        if (!__instance.enabled && APIBus.UsesVrHudProjection &&
+            ___aircraft.gearState is LandingGear.GearState.Extending or LandingGear.GearState.Retracting)
+            __instance.enabled = true;
+    }
+
     [PatchPostfix(typeof(FlightHud), "Update")]
     private static void Update(FlightHud __instance)
     {

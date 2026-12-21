@@ -19,6 +19,8 @@ public class NativeMainMenuShell : MonoBehaviour
     private RectTransform? _rectTransform;
     private RectTransform? _containerTransform;
     private GameObject? _container;
+    private Image? _gameLogo;
+    private Text? _titleFallback;
     private GameObject? _sourceMainCanvas;
     private GameObject? _sourceBackgroundObject;
     private Font? _font;
@@ -46,10 +48,13 @@ public class NativeMainMenuShell : MonoBehaviour
 
         CreateImage("Background", container, BackgroundColor, Vector2.zero, container.sizeDelta);
         CreateText("Header", container, "MAIN MENU", new Vector2(0f, NativeUiLayout.HeaderY), NativeUiLayout.HeaderSize, 22, TextAnchor.MiddleCenter, Color.white);
-        CreateText("Game Title", container, "NUCLEAR OPTION", new Vector2(760f, 470f), new Vector2(440f, 60f), 40, TextAnchor.MiddleRight, Color.white);
+        _gameLogo = CreateImage("Game Logo", container, Color.white, new Vector2(680f, 467f), new Vector2(600f, 150f)).GetComponent<Image>();
+        _gameLogo.preserveAspect = true;
+        _gameLogo.raycastTarget = false;
+        _gameLogo.enabled = false;
+        _titleFallback = CreateText("Game Title", container, "NUCLEAR OPTION", new Vector2(760f, 470f), new Vector2(440f, 60f), 40, TextAnchor.MiddleRight, Color.white);
 
         var rail = CreatePanel("Main Menu Rail", container, PanelColor, new Vector2(-850f, -15f), new Vector2(250f, 950f));
-        CreateLogo("Menu Header Logo", rail, new Vector2(0f, 405f), new Vector2(118f, 118f));
         CreateText("Menu Header", rail, "NOVR", new Vector2(0f, 325f), new Vector2(210f, 30f), 20, TextAnchor.MiddleCenter, Color.white);
 
         var primaryButtons = new[]
@@ -117,6 +122,19 @@ public class NativeMainMenuShell : MonoBehaviour
         if (_sourceMainCanvas == sourceMainCanvas) return;
 
         _sourceMainCanvas = sourceMainCanvas;
+        // The stock logo belongs to the menu scene. Rebind it on each return
+        // from flight, even when the custom 3D background is enabled.
+        var logo = sourceMainCanvas != null
+            ? sourceMainCanvas.transform.Find("Prejoin menu/NewLogo")?.GetComponent<Image>()
+            : null;
+        if (_gameLogo != null && _titleFallback != null)
+        {
+            _gameLogo.sprite = logo != null ? logo.sprite : null;
+            _gameLogo.color = logo != null ? logo.color : Color.white;
+            _gameLogo.enabled = _gameLogo.sprite != null;
+            _titleFallback.enabled = !_gameLogo.enabled;
+        }
+
         _sourceBackgroundGraphicId = 0;
         _sourceBackgroundKind = BackgroundGraphicKind.None;
         _loggedMissingBackground = false;
@@ -359,26 +377,7 @@ public class NativeMainMenuShell : MonoBehaviour
         return rectTransform;
     }
 
-    private void CreateLogo(string name, RectTransform parent, Vector2 anchoredPosition, Vector2 size)
-    {
-        var texture = NativeMainMenuLogo.GetTexture();
-        if (texture == null) return;
-
-        var gameObject = new GameObject(name);
-        gameObject.transform.SetParent(parent, false);
-        LayerHelper.SetLayerRecursive(gameObject.transform, LayerHelper.GetVrUiLayer());
-
-        var rectTransform = gameObject.AddComponent<RectTransform>();
-        rectTransform.sizeDelta = size;
-        rectTransform.anchoredPosition = anchoredPosition;
-
-        var image = gameObject.AddComponent<RawImage>();
-        image.texture = texture;
-        image.color = Color.white;
-        image.raycastTarget = false;
-    }
-
-    private void CreateText(string name, RectTransform parent, string text, Vector2 anchoredPosition, Vector2 size, int fontSize, TextAnchor alignment, Color color)
+    private Text CreateText(string name, RectTransform parent, string text, Vector2 anchoredPosition, Vector2 size, int fontSize, TextAnchor alignment, Color color)
     {
         var gameObject = new GameObject(name);
         gameObject.transform.SetParent(parent, false);
@@ -396,6 +395,7 @@ public class NativeMainMenuShell : MonoBehaviour
         textComponent.color = color;
         textComponent.horizontalOverflow = HorizontalWrapMode.Wrap;
         textComponent.verticalOverflow = VerticalWrapMode.Truncate;
+        return textComponent;
     }
 
     private void CreateMenuButton(string label, RectTransform parent, Vector2 anchoredPosition, Vector2 size, Color color, UnityEngine.Events.UnityAction onClick, int fontSize = 15)

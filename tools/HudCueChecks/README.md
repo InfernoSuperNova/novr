@@ -1950,3 +1950,24 @@ the normal queue checks, leaving the player's settings unchanged.
 terrain-cache.txt reports elapsed build time, measured main-thread builder
 slices and whole-frame intervals during setup. The slice excludes GPU work
 and material switching. Do not infer sustained frame delivery from it.
+
+## Inverno Q-4D replay
+
+Create an empty `BepInEx/config/novr-record-next` before launching NOVR to record one VR sortie. The first sample consumes the flag. Files are saved in `BepInEx/NOVR-Flights`. The recorder writes poses and timestamps. Audio, control inputs and the state of the mission are not stored.
+
+Use a Release plugin build as above, close the live game and run the following from the repository root. This Linux capture path uses NumPy, Wine, Proton Experimental's DXVK, a private PulseAudio sink, FFmpeg with HEVC NVENC, and an unused loopback TCP port (default 31677).
+
+```bash
+python3 tools/HudCueChecks/flight.py "$flight"
+bash tools/HudCueChecks/render-replay.sh "$flight" build-output/inverno-render --entry 76.172626733 --exit 272.786283218
+```
+
+The example times are simulation seconds from the Q-4D flight recorded at 2026-12-21 20:24:40 UTC. For a different run, supply measured first and last contact with the music volume. Use a fresh output directory. The script renders 2560×1440 at 90 fps, starting five seconds before entry and ending fifteen seconds after exit. Keep at least 12 seconds before entry and sixteen seconds after exit in the source for warm-up and smoothing.
+
+The isolated player spawns a Q-4D in Free Flight on Inverno Highlands, freezes independent physics integration and drives the body and cockpit camera from resampled poses. A centered Gaussian filter smooths head rotation and translation. The NOVR visor shares the camera orientation. The player selects 30% fuel at spawn and uses full throttle for this run and recreates the music area transitions and audio mix in game. HUD state, weather, fuel and audio are reconstructed. The pilot confirmed an empty Q-4D on this sortie. The replay selects empty slots before saving the 30% fuel setting in the disposable profile. The resulting single-view MP4 is intended for viewing, not GPU timing.
+
+### Dynamic music trace
+
+Set `NOVR_MUSIC_TRACE=1` before launch (Steam on Linux uses `NOVR_MUSIC_TRACE=1 %command%`). Normal NOVR logs `[NOVR Music]` to Player.log every two seconds of game time. The isolated mission-replay profile writes snapshots to replay.txt once per second and on area transitions. Compare a flight outside a music area with the replay lead-in. Check for foreground sources, a registered dynamic layer, advancing sample positions and nonzero volume. A running source can be faded out by the game. These observations precede final mixer and headset output.
+
+Run `NOVR_MUSIC_TRACE=1 NOVR_PERF_AIRCRAFT=UCAV1 bash tools/HudCueChecks/run-unity.sh mission-perf` for the desktop control. Set `NOVR_MONADO_JSON` to the simulated runtime manifest for the full NOVR case. In trace mode the performance fixture substitutes a 24-second listening window for the benchmark. A private null sink keeps playback running silently. The check requires the three music layers to play with advancing sample positions and a nonzero mix during normal flight. It does not measure headset output.

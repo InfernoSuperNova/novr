@@ -40,6 +40,8 @@ public class Core : MonoBehaviour
         gameObject.AddComponent<APIBus>();
         gameObject.AddComponent<TerrainTileController>();
         gameObject.AddComponent<CloudController>();
+        Diagnostics.FlightRecorder.AttachIfArmed(gameObject);
+        Diagnostics.MusicProbe.AttachIfArmed(gameObject);
         if (NOVRPlugin.LogSource != null)
             NOVRPlugin.LogSource.LogMessage($"[Core Awake] New Core instance created. name={name}");
         EnsureNativeMenuEnvironmentAssetCache();
