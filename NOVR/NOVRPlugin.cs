@@ -22,7 +22,7 @@ namespace NOVR;
 [BepInPlugin(
     "deltawing.novr",
     "NOVR",
-    "0.6.0")]
+    "0.6.1")]
 public class NOVRPlugin : BaseUnityPlugin
 {
     internal static string PluginFile => _instance.Info.Location;

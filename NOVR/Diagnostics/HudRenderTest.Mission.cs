@@ -77,6 +77,17 @@ internal sealed partial class HudRenderTest
         }
 
         File.WriteAllText(checkpoint, "Starting installed free-flight mission.");
+        var checkUiLoad = Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-ui-load";
+        if (checkUiLoad)
+        {
+            // Use the production patcher during asynchronous loading. Attaching
+            // canvas behaviours manually after spawn masks initialization bugs.
+            APIBus.SyntheticHudCamera = new GameObject("UI load test camera").AddComponent<Camera>();
+            APIBus.SyntheticHudCamera.transform.SetParent(transform);
+            APIBus.SyntheticHudCamera.enabled = false;
+            gameObject.AddComponent<UIBehaviorPatcher>();
+            UIBehaviorPatcher.DoPatching();
+        }
         MissionManager.SetMission(mission, checkIfSame: false);
         NetworkManagerNuclearOption.i.StartHost(new HostOptions(SocketType.Offline, GameState.SinglePlayer, mission.MapKey));
 
@@ -120,6 +131,29 @@ internal sealed partial class HudRenderTest
         if (player.HQ == null)
             player.SetFaction(airbase.CurrentHQ);
         yield return null;
+        if (checkUiLoad)
+        {
+            yield return new WaitForSecondsRealtime(1);
+            var canvases = FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            var passed = true;
+            foreach (var canvasName in new[] { "GameplayUICanvas", "ChatCanvas", "MenuCanvas", "MaximizedMapCanvas" })
+            {
+                var canvas = Array.Find(canvases, c => c.name == canvasName);
+                if (!canvas)
+                {
+                    File.AppendAllText(checkpoint, $"\nMissing {canvasName}");
+                    passed = false;
+                    continue;
+                }
+                var behaviours = canvas.GetComponents<NOVRGameplayUIBehaviour>();
+                File.AppendAllText(checkpoint, $"\n{canvasName} {canvas.renderMode} layer={canvas.gameObject.layer} camera={canvas.worldCamera?.name} behaviours={behaviours.Length}");
+                passed &= behaviours.Length == 1 && canvas.renderMode == RenderMode.WorldSpace &&
+                          canvas.worldCamera == APIBus.SyntheticHudCamera &&
+                          canvas.gameObject.layer == (int)LayerHelper.GetVrUiLayer();
+            }
+            Finish(passed, passed ? "World-space UI load passed" : "Check mission-progress.txt for mixed canvas modes");
+            yield break;
+        }
         gameplay.SelectAirbase(airbase);
         gameplay.SelectAircraft();
 

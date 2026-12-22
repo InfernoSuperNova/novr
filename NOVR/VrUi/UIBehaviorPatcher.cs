@@ -110,6 +110,17 @@ public class UIBehaviorPatcher : NOVRBehaviour
             _toReactivate.Clear();
         }
 
+        // Constructors can run before the scene is activated. Adding behaviours
+        // then can leave them attached without Awake/OnEnable. Rediscover loaded
+        // instances once per scene change, including initially hidden HUDs.
+        if (_toPatch_name.Count != 0)
+        {
+            foreach (var type in _patchMap.Keys)
+                foreach (var obj in FindObjectsByType(type, FindObjectsInactive.Include, FindObjectsSortMode.None))
+                    if (obj is Component component && component.GetType() == type)
+                        EnqueueForAddition(component);
+        }
+
         // Constructors can enqueue while scene loading or AddComponent runs.
         // Swap queues under the lock and keep Unity calls outside it.
         lock (ComponentGate)
@@ -120,6 +131,9 @@ public class UIBehaviorPatcher : NOVRBehaviour
             {
                 var comp = kvp.Key;
                 if (comp == null) continue;
+                // The managed component can exist before its GameObject is bound.
+                var owner = comp.gameObject;
+                if (owner == null || !owner.scene.isLoaded) continue;
                 if (string.IsNullOrEmpty(comp.name))
                 {
                     EnqueueForAddition(comp);
@@ -140,9 +154,9 @@ public class UIBehaviorPatcher : NOVRBehaviour
                     continue;
                 }
 
-                if (!comp.gameObject.TryGetComponent(toAdd, out Component _))
+                if (!owner.TryGetComponent(toAdd, out Component _))
                 {
-                    AddAndBounceIfActive(comp.gameObject, toAdd);
+                    AddAndBounceIfActive(owner, toAdd);
                 }
             }
             _processing.Clear();
@@ -152,7 +166,7 @@ public class UIBehaviorPatcher : NOVRBehaviour
         {
             foreach (var go in Resources.FindObjectsOfTypeAll(typeof(GameObject)) as GameObject[])
             {
-                if (go == null || !go.scene.IsValid() || go.hideFlags != HideFlags.None)
+                if (go == null || !go.scene.isLoaded || go.hideFlags != HideFlags.None)
                     continue;
 
                 var name = go.name;

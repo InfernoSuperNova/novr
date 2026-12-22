@@ -60,7 +60,7 @@ internal sealed partial class HudRenderTest : MonoBehaviour
         Directory.CreateDirectory(_output);
         File.WriteAllText(Path.Combine(_output, "started.txt"), $"{SystemInfo.graphicsDeviceType}, requested render cadence {_renderFps} FPS");
         var profile = Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE");
-        if (profile is "mission-replay" or "mission" or "mission-stock" or "mission-ground" or "mission-native" or "mission-hud" or
+        if (profile is "mission-ui-load" or "mission-replay" or "mission" or "mission-stock" or "mission-ground" or "mission-native" or "mission-hud" or
             "mission-mesh" or "mission-layout" or "mission-sight-mesh" or "mission-instruments-mesh" or
             "mission-canvas-emission" or "mission-canvas-style" or "mission-gear" or "mission-map" or "mission-hud-startup" or
             "mission-novr-startup" or "mission-respawn" or "mission-perf")
