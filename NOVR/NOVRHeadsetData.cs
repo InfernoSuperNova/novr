@@ -10,7 +10,9 @@ public class NOVRHeadsetData : NOVRBehaviour
     public static Vector3 TranslationAnchor { get; private set; }
     public static Vector3 Translation { get; private set; }
     public static Vector3 TranslationCalibrationOffset { get; private set; }
-    public static Vector3 TranslationError => Translation - TranslationCalibrationOffset - CockpitOffset - TranslationAnchor;
+    public static Vector3 TranslationError =>
+        Quaternion.Inverse(RotationCalibrationOffset) * (Translation - CockpitOffset - TranslationAnchor)
+        - TranslationCalibrationOffset;
 
     // True once the head position has been captured, either automatically or by a manual recenter.
     // Automatic calibration only happens while this is false, so the view is never re-centred behind
@@ -115,7 +117,9 @@ public class NOVRHeadsetData : NOVRBehaviour
 
     private void UpdateTransform()
     {
-        Translation = TranslationAnchor + TranslationCalibrationOffset + CockpitOffset + GetHeadPosition();
+        // Rotate only the displacement from the recenter point. Seat offsets are already in cockpit axes.
+        var displacement = GetHeadPosition() + TranslationCalibrationOffset;
+        Translation = TranslationAnchor + CockpitOffset + RotationCalibrationOffset * displacement;
         Rotation = RotationCalibrationOffset * GetHeadRotation();
     }
 
