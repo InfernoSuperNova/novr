@@ -28,10 +28,10 @@ internal sealed class VisorPose
     }
 
     internal static void Place(Transform item, Vector3 origin, Quaternion rotation,
-        Vector3 offset, float distance, Vector3 scale, Vector3 pivot = default)
+        Vector3 offset, float distance, Vector3 scale, Vector3 pivot = default, InstrumentPose pose = default)
     {
         var ray = Vector3.forward * 1000 + offset;
-        var facing = rotation * Quaternion.FromToRotation(Vector3.forward, ray.normalized);
+        var facing = rotation * pose.Facing(ray);
         var factor = distance / ray.magnitude;
         item.localScale = scale * factor;
         item.SetPositionAndRotation(origin + rotation * (ray * factor) - facing * (pivot * factor), facing);

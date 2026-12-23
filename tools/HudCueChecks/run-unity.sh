@@ -132,6 +132,8 @@ export NOVR_HUD_TEST_PROFILE="${1:-fixture}"
 export NOVR_PERF_XR=0
 if [[ $NOVR_HUD_TEST_PROFILE == mission-replay ]]; then
     cp "$NOVR_REPLAY_INPUT" "$work/results/replay.bin"
+    if [[ ${NOVR_REPLAY_SPOTTER:-} == 1 && -n ${NOVR_SPOTTER_CONTROLS:-} ]]; then cp "$NOVR_SPOTTER_CONTROLS" "$work/results/controls.bin"; fi
+    if [[ ${NOVR_REPLAY_SPOTTER:-} == 1 && -n ${NOVR_SPOTTER_SKIN:-} ]]; then cp "$NOVR_SPOTTER_SKIN" "$work/results/spotter.bundle"; fi
     mkdir -p "$work/player/BepInEx/config"
     cp "$HOME/.steam/steam/steamapps/common/Proton - Experimental/files/lib/wine/dxvk/x86_64-windows/"{dxgi,d3d11}.dll "$work/player/"
     cp "$game/BepInEx/config/deltawing.novr.cfg" "$work/player/BepInEx/config/" 2>/dev/null || true

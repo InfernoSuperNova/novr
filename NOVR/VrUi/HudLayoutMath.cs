@@ -8,7 +8,7 @@ internal static class HudLayoutMath
         => 1 / Mathf.Lerp(1 / aircraftDistance, 1 / visorDistance, visorBlend);
 
     internal static float BearingTextureStart(float heading)
-        => Mathf.Repeat((heading + 145) / 360, 1);
+        => new SpecialBehavior.BearingArc(1000, 70, heading).Start;
 
     internal static Vector3 MapOffset(Vector3 mapPosition, float visibleRotation, float scale)
     {

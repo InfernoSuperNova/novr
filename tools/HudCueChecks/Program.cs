@@ -16,6 +16,14 @@ CheckHook("HUDBombingStatePatch", "PrepareDisplay", "HUDBombingState", "UpdateWe
 CheckHook("HUDBombingStatePatch", "UpdateWeaponDisplay", "HUDBombingState", "UpdateWeaponDisplay", "PatchPostfixAttribute");
 CheckHook("HUDBombingStatePatch", "UpdateCcipDisplay", "HUDBombingState", "UpdatePipperPosition", "PatchPostfixAttribute");
 CheckHook("FlightHudPatch", "Update", "FlightHud", "Update", "PatchPostfixAttribute");
+foreach (var (type, patch) in new[] { ("NozzleGauge", "NozzleVisibility"), ("WingAngleGauge", "WingVisibility") })
+{
+    CheckHook("FlightHudPatch", patch, type, "Refresh", "PatchPrefixAttribute");
+    Require(game.GetType(type).Fields.Any(f => f.Name == "lastChange" && f.FieldType.FullName == "System.Single"),
+        type + " fade timer");
+}
+Require(game.GetType("TargetCam").Fields.Any(f => f.Name == "cam" && f.FieldType.FullName == "UnityEngine.Camera"),
+    "drone display camera binding");
 var flightHudUpdate = game.GetType("FlightHud").Methods.Single(x => x.Name == "Update");
 Require(flightHudUpdate.Body.Instructions.Any(x => x.Operand is MethodReference m && m.Name == "set_position"),
     "stock desktop HUD placement");
@@ -23,12 +31,14 @@ var restoreHud = mod.GetType("NOVR.Patches.HUD.FlightHudPatch").Methods.Single(x
 Require(restoreHud.Body.Instructions.Any(x => x.Operand is MethodReference m && m.Name == "PlaceAircraftHud"),
     "restore VR HUD parents after stock update");
 CheckHook("HUDSightLayerPatch", "ShowWeaponStation", "CombatHUD", "ShowWeaponStation", "PatchPostfixAttribute");
+CheckHook("HUDUnitMarkerPatch", "HasLiveUnit", "HUDUnitMarker", "UpdateVisibility", "PatchPrefixAttribute");
 CheckHook("HUDUnitMarkerPatch", "UpdatePosition", "HUDUnitMarker", "UpdatePosition", "PatchPrefixAttribute");
 CheckHook("HUDUnitMarkerPatch", "UpdateMaximized", "HUDUnitMarker", "UpdateMaximized", "PatchPostfixAttribute");
 CheckHook("HUDUnitMarkerPatch", "SelectMarker", "HUDUnitMarker", "SelectMarker", "PatchPostfixAttribute");
 CheckHook("HUDUnitMarkerPatch", "ScaleTargetInfo", "CombatHUD", "ShowTargetInfo", "PatchPostfixAttribute");
 
 var plugin = Assembly.LoadFrom(Path.GetFullPath(args[1]));
+HudLayoutChecks.Run();
 TerrainBc1Checks.Run(plugin);
 TerrainDepthChecks.Run(plugin);
 var projection = Bind<ProjectCue>("HudCueProjection", "TryProject");
@@ -85,7 +95,7 @@ foreach (float y in new[] { -1f, 0, 1f })
 foreach (var invalid in new[] { Vector3.zero, Vector3.right, new Vector3(float.NaN, 0, 1),
                               new Vector3(0, 0, float.PositiveInfinity) })
     Require(!projection(invalid, origin, rotation, out _), "invalid projection");
-Console.WriteLine($"{checks} projection cases and ten game hook bindings passed.");
+Console.WriteLine($"{checks} projection cases and game hook bindings passed.");
 
 void CheckHook(string patchName, string patchMethod, string gameType, string gameMethod, string attributeName)
 {

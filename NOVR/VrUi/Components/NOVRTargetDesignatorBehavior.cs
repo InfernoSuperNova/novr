@@ -13,6 +13,8 @@ public class NOVRTargetDesignatorBehavior : UIRenderedCanvasBehavior
     private VisorImageDepth _depth = null!;
     private readonly VisorPose _pose = new();
     private ContactSelectionDot? _dot;
+    private NoVrHudBehavior? _hud;
+    private float _alpha = 1;
 
     public override void Awake()
     {
@@ -25,7 +27,6 @@ public class NOVRTargetDesignatorBehavior : UIRenderedCanvasBehavior
     {
         var eye = APIBus.CockpitHudCamera.transform;
         AlignToAim(eye);
-        _depth.SetDepth(NOVRFlightHudBehavior.Radius, transform.forward);
         if (_image != null && _image.enabled)
         {
             var tint = _image.color;
@@ -33,15 +34,29 @@ public class NOVRTargetDesignatorBehavior : UIRenderedCanvasBehavior
             tint.a = Mathf.Max(tint.a, .55f);
             _image.color = tint;
         }
-        UpdateSelectionDot(HUDUnitMarkerPatch.FindPointedContact(SceneSingleton<CombatHUD>.i, transform.position));
+        UpdateSelectionDot(_alpha <= 0 ? null : HUDUnitMarkerPatch.FindPointedContact(SceneSingleton<CombatHUD>.i, transform.position));
     }
 
     // Both the diamond and the input hook sample the same amplified aim for this frame.
     internal void AlignToAim(Transform eye)
     {
-        var rotation = _pose.Sample(eye.rotation, ModConfiguration.Instance.TargetDesignatorOvershoot.Value,
+        var rotation = _pose.Sample(eye.rotation, HudLayouts.TurnGain,
             Time.frameCount, Time.unscaledDeltaTime);
-        transform.SetPositionAndRotation(eye.position + rotation * Vector3.forward * VrHudProjectionHelper.HudDistance, rotation);
+        float depth = NOVRFlightHudBehavior.Radius, size = 1;
+        _alpha = 1;
+        if (_hud == null) _hud = GetComponentInParent<FlightHud>()?.GetComponentInChildren<NoVrHudBehavior>(true);
+        if (_hud != null)
+        {
+            var pose = _hud.Placement.Get(Instrument.Selector, false, Vector3.zero, rotation);
+            rotation = pose.basis * pose.Facing(Vector3.forward * 1000 + pose.offset);
+            depth = pose.radius;
+            size = pose.scale;
+            _alpha = pose.alpha;
+        }
+        // The game measures selection on a fixed sphere. Move only the rendered mesh in depth.
+        var direction = rotation * Vector3.forward;
+        transform.SetPositionAndRotation(eye.position + direction * VrHudProjectionHelper.HudDistance, rotation);
+        _depth.SetDepth(depth, direction, size, _alpha);
     }
 
     private void UpdateSelectionDot(HUDUnitMarker? candidate)
@@ -70,7 +85,9 @@ public class NOVRTargetDesignatorBehavior : UIRenderedCanvasBehavior
         var iconSize = Mathf.Min(icon.rect.width, icon.rect.height);
         rect.sizeDelta = Vector2.one * (iconSize * .09f);
         rect.anchoredPosition = Vector2.down * (iconSize * .18f);
-        _dot.color = ThemeManager.Active.ColorTheme.HudUnitSelected;
+        var tint = ThemeManager.Active.ColorTheme.HudUnitSelected;
+        tint.a *= _alpha;
+        _dot.color = tint;
         _dot.enabled = true;
     }
 
@@ -108,11 +125,14 @@ public sealed class VisorImageDepth : BaseMeshEffect
     private float _distance = VrHudProjectionHelper.HudDistance;
 
     private Vector3 _offset;
+    private float _size = 1, _alpha = 1;
 
-    internal void SetDepth(float distance, Vector3 forward)
+    internal void SetDepth(float distance, Vector3 forward, float size, float alpha)
     {
         var offset = transform.InverseTransformVector(forward * (distance - VrHudProjectionHelper.HudDistance));
-        if (_distance == distance && _offset == offset) return;
+        if (_distance == distance && _offset == offset && _size == size && _alpha == alpha) return;
+        _size = size;
+        _alpha = alpha;
         _distance = distance;
         _offset = offset;
         graphic.SetVerticesDirty();
@@ -126,7 +146,8 @@ public sealed class VisorImageDepth : BaseMeshEffect
         for (var i = 0; i < mesh.currentVertCount; i++)
         {
             mesh.PopulateUIVertex(ref vertex, i);
-            vertex.position = vertex.position * (_distance / radius) + _offset;
+            vertex.position = vertex.position * (_size * _distance / radius) + _offset;
+            vertex.color.a = (byte)Mathf.RoundToInt(vertex.color.a * _alpha);
             mesh.SetUIVertex(vertex, i);
         }
     }

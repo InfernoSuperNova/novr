@@ -46,6 +46,34 @@ public class NOVRHMDBehavior : UIRenderedCanvasBehavior
         }
     }
 
+    internal void ApplyLayout(InstrumentPlacement placement)
+    {
+        Apply(_horizon, Instrument.Horizon, new Vector3(0, 202), .5f);
+        Apply(_map, Instrument.Map, new Vector3(-435, -245), .6f);
+
+        void Apply(Transform? item, Instrument id, Vector3 offset, float size)
+        {
+            if (item == null) return;
+            var pose = placement.Get(id, false, offset, transform.rotation);
+            // The detached map samples ancestor groups once. Apply its edit alpha on
+            // the independent canvas instead of adding another group after attachment.
+            if (id == Instrument.Map) HudLayouts.MapAlpha = pose.alpha;
+            else placement.Opacity(item, pose.alpha);
+            if (id != Instrument.Map && !HudLayouts.Active.items[(int)id].custom &&
+                !(HudLayouts.Preview == id && HudLayouts.ForceHead.HasValue)) return;
+            // Express the desired ray in the near visor's frame, compensating for its scale.
+            var ray = Quaternion.Inverse(transform.rotation) * pose.basis * (Vector3.forward * 1000 + pose.offset);
+            var factor = pose.radius / NOVRFlightHudBehavior.Radius * 1000 / ray.magnitude;
+            var facing = Quaternion.Inverse(transform.rotation) * pose.basis *
+                pose.Facing(Vector3.forward * 1000 + pose.offset);
+            var anchor = id == Instrument.Map ? item.Find("HUDMapAnchor") : null;
+            item.localScale = Vector3.one * (size * pose.scale * factor);
+            item.localRotation = facing;
+            item.localPosition = ray * factor - Vector3.forward * 1000 -
+                facing * (anchor == null ? Vector3.zero : Vector3.Scale(anchor.localPosition, item.localScale));
+        }
+    }
+
     internal void SetReadoutDepth(float radius)
     {
         // The legacy readouts live under the near visor. Compensate for its

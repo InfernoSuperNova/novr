@@ -95,8 +95,8 @@ public class NOVRDynamicMapBehavior : MonoBehaviour
         _minimapRoot.localScale = anchor.lossyScale;
         var anchorSize = anchor.rect.size;
         if (_minimapRoot.sizeDelta != anchorSize) _minimapRoot.sizeDelta = anchorSize;
-        var alpha = anchor.gameObject.activeInHierarchy ? 1f : 0f;
-        var blocksRaycasts = anchor.gameObject.activeInHierarchy;
+        var alpha = anchor.gameObject.activeInHierarchy ? HudLayouts.MapAlpha : 0f;
+        var blocksRaycasts = alpha > 0;
         var interactable = blocksRaycasts;
         foreach (var group in _visorGroups)
         {

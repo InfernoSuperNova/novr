@@ -13,6 +13,23 @@ internal static class FlightHudPatch
         AccessTools.FieldRefAccess<global::FlightHud, Transform>("cockpitTransform");
 
     
+    // Keep the stock controller in charge of the actual angle, icon, input and fade-in.
+    // Refresh its inactivity timer only for VR gauges pinned by the user.
+    [PatchPrefix(typeof(NozzleGauge), nameof(NozzleGauge.Refresh))]
+    private static void NozzleVisibility(ref float ___lastChange)
+    {
+        if (APIBus.UsesVrHudProjection && HudLayouts.Active.items[(int)Instrument.Nozzle].keepVisible)
+            ___lastChange = Time.timeSinceLevelLoad;
+    }
+
+    [PatchPrefix(typeof(WingAngleGauge), nameof(WingAngleGauge.Refresh))]
+    private static void WingVisibility(WingAngleGauge __instance, ref float ___lastChange)
+    {
+        if (!APIBus.UsesVrHudProjection) return;
+        var id = __instance.name == "swingWingGauge" ? Instrument.WingSweep : Instrument.WingTilt;
+        if (HudLayouts.Active.items[(int)id].keepVisible) ___lastChange = Time.timeSinceLevelLoad;
+    }
+
     // The legacy blink disables both the image and its own HUDApp. The manager
     // skips disabled apps, so keep the controller running like PhysicalGearIndicator.
     [PatchPostfix(typeof(GearIndicator), "Refresh")]

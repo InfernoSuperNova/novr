@@ -121,7 +121,7 @@ public sealed class PitchCompassBehavior : MonoBehaviour
 public sealed class PitchLadderGraphic : Graphic
 {
     private readonly List<(Vector3 A, Vector3 B, Vector3 Normal, Color32 Tint)> _segments = new(1024);
-    private readonly TextMeshProUGUI[] _labels = new TextMeshProUGUI[24];
+    private readonly TextMeshProUGUI[] _labels = new TextMeshProUGUI[40];
     private readonly string[] _numbers = new string[37];
     private readonly List<(Transform Anchor, Vector2 HalfSize)> _instruments = new();
     private readonly List<(Vector3 Direction, Vector3 Right, Vector3 Up)> _holes = new();
@@ -130,7 +130,8 @@ public sealed class PitchLadderGraphic : Graphic
     private Vector3 _forward, _eyeUp;
     private Builder _builder = null!;
     private int _used;
-    private float _visorRadius;
+    private float _visorRadius, _mainRadius, _primaryRender, _secondaryRender;
+    private NoVrHudBehavior? _placement;
     private Color _tint;
 
     internal void Initialize(Transform hud, TMP_FontAsset font, Material material)
@@ -218,8 +219,33 @@ public sealed class PitchLadderGraphic : Graphic
         var previous = _used;
         _used = 0;
         _visorRadius = NOVRFlightHudBehavior.Radius;
-        var visorOpacity = config.ShowHmdPitchLadder.Value ? config.VisorPitchOpacity.Value : 0f;
-        _builder.Draw(up, visor * Vector3.forward, visor * Vector3.right, _eyeUp, config.VisorPitchWidth.Value, visorOpacity);
+        var visorOpacity = HudLayouts.ShowHeadPitch ? config.VisorPitchOpacity.Value : 0f;
+        _mainRadius = 1000f;
+        _primaryRender = _secondaryRender = 1;
+        var main = HudLayouts.Active.items[(int)Instrument.MainPitch];
+        var head = HudLayouts.Active.items[(int)Instrument.HeadPitch];
+        if (_placement == null) _placement = _hud.GetComponentInChildren<NoVrHudBehavior>(true);
+        if (_placement != null && (main.custom || head.custom || !main.visible || HudLayouts.Editing))
+        {
+            // Move the windows on the sphere, never the attitude reference or pitch spacing.
+            var primary = _placement.Placement.Get(Instrument.MainPitch, false, Vector3.zero, visor);
+            var secondary = _placement.Placement.Get(Instrument.HeadPitch, false, Vector3.zero, visor);
+            // A centered secondary window normally fades out behind the main one.
+            // Isolate it only during a forced edit so the enabled ladder is visible.
+            if (HudLayouts.Preview == Instrument.HeadPitch && HudLayouts.ForceHead.HasValue && secondary.alpha > 0)
+                primary.alpha = 0;
+            _primaryRender = primary.renderScale;
+            _secondaryRender = secondary.renderScale;
+            _mainRadius = primary.radius;
+            _visorRadius = secondary.radius;
+            _builder.Draw(up, visor * Vector3.forward, visor * Vector3.right, _eyeUp,
+                config.VisorPitchWidth.Value * secondary.scale, visorOpacity * secondary.alpha,
+                Axis(primary), Axis(secondary), primary.scale, primary.alpha,
+                primary.height, secondary.height, _primaryRender, _secondaryRender);
+        }
+        else _builder.Draw(up, visor * Vector3.forward, visor * Vector3.right, _eyeUp, config.VisorPitchWidth.Value, visorOpacity);
+
+        static Vector3 Axis(InstrumentPose pose) => pose.basis * (Vector3.forward * 1000 + pose.offset).normalized;
         for (var i = _used; i < previous; i++) _labels[i].enabled = false;
         SetVerticesDirty();
     }
@@ -256,7 +282,7 @@ public sealed class PitchLadderGraphic : Graphic
         {
             var middle = (a + b) * .5f;
             if (Vector3.Dot(middle, _owner._forward) <= 0 || _owner.Obscured(middle)) return;
-            var radius = IsVisorWindow ? _owner._visorRadius : 1000f;
+            var radius = IsVisorWindow ? _owner._visorRadius : _owner._mainRadius;
             var normal = Vector3.Cross(middle, b - a).normalized * (thickness * radius / 2000f);
             var color = _owner._tint;
             color.a = alpha;
@@ -269,7 +295,7 @@ public sealed class PitchLadderGraphic : Graphic
             var label = _owner._labels[_owner._used++];
             label.enabled = true;
             label.text = _owner._numbers[18 + degrees / 5];
-            label.fontSize = small ? 20 : 25;
+            label.fontSize = small ? 22 : 27;
 #if NOVR_PITCH_TRIAL
             if (Diagnostics.CanvasSurvey.VertexFade)
             {
@@ -281,8 +307,9 @@ public sealed class PitchLadderGraphic : Graphic
             else
 #endif
                 SetLabelTint(label, _owner._tint, alpha);
-            var radius = small ? _owner._visorRadius : 1000f;
-            label.transform.localScale = Vector3.one * (radius / 1000);
+            var radius = small ? _owner._visorRadius : _owner._mainRadius;
+            var scale = small ? _owner._secondaryRender : _owner._primaryRender;
+            label.transform.localScale = Vector3.one * (scale * radius / 1000);
             label.transform.SetLocalPositionAndRotation(point * radius,
                 Quaternion.LookRotation(point, _owner._eyeUp) * Quaternion.AngleAxis(angle, Vector3.forward));
         }

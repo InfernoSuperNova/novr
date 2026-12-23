@@ -10,7 +10,7 @@ public class NOVRFlightHudBehavior : UIRenderedCanvasBehavior
     private readonly VisorPose _pose = new();
     private Transform? _aircraftHud;
     internal Quaternion Orientation => _pose.Sample(APIBus.CockpitHudCamera.transform.rotation,
-        ModConfiguration.Instance.TargetDesignatorOvershoot.Value, Time.frameCount, Time.unscaledDeltaTime);
+        HudLayouts.TurnGain, Time.frameCount, Time.unscaledDeltaTime);
     internal static float Radius => ModConfiguration.Instance.VisorDistance.Value;
 
     public override void Awake()

@@ -44,6 +44,7 @@ public class NOVRPlugin : BaseUnityPlugin
         if (Diagnostics.HudRenderTest.TryStart()) return;
         var harm = Harmony.CreateAndPatchAll(Assembly.GetExecutingAssembly());
         PatchLoader.Apply(harm);
+        PiperSpeech.Install(harm);
         Core.Create();
     }
 

@@ -32,10 +32,21 @@ internal static class MapIconFlickerPatch
     [HarmonyPatch(typeof(global::UnitMapIcon), "UpdateIcon")]
     private static class UnitMapIconUpdateIconPatch
     {
+        // Skip just the stale icon. Removing entries here would invalidate
+        // DynamicMap's loop. SetIcon re-arms pooled images on their next bind.
+        [HarmonyPrefix]
+        private static bool Prefix(global::UnitMapIcon __instance)
+        {
+            if (__instance == null) return false;
+            if (__instance.unit != null && __instance.iconImage != null) return true;
+            if (__instance.iconImage != null) __instance.iconImage.enabled = false;
+            return false;
+        }
+
         [HarmonyPostfix]
         private static void Postfix(global::UnitMapIcon __instance)
         {
-            if (__instance != null && __instance.iconImage != null)
+            if (__instance != null && __instance.unit != null && __instance.iconImage != null)
             {
                 if (_pendingFirstUpdate.TryGetValue(__instance, out _))
                 {

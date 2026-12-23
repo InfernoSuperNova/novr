@@ -333,6 +333,8 @@ internal static class BootHandlerPatch
         if (_animationOwner == owner) RestoreAllImmediately();
     }
 
+    internal static bool AnimatingOpacity(Transform item) => _deploying && _stagesByRoot.ContainsKey(item);
+
     // Apply only to instruments whose layout already runs every frame.
     // No temporary transforms or depth changes need to be cleaned up.
     internal static float InstrumentDeployment(Transform instrument)

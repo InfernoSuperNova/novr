@@ -57,6 +57,11 @@ internal static class HUDUnitMarkerPatch
     private static Color GetColor(global::HUDUnitMarker marker) => ColorRef(marker);
     private static bool GetFlashing(global::HUDUnitMarker marker) => FlashingRef(marker);
 
+    // A network despawn can leave a managed Unit with a destroyed Unity transform.
+    // CombatHUD also refreshes one marker's visibility after the positioning loop.
+    [PatchPrefix(typeof(global::HUDUnitMarker), nameof(global::HUDUnitMarker.UpdateVisibility))]
+    private static bool HasLiveUnit(global::HUDUnitMarker __instance) => __instance.unit != null;
+
     [PatchPrefix(typeof(global::HUDUnitMarker), nameof(global::HUDUnitMarker.UpdatePosition))]
     private static bool UpdatePosition(
         global::HUDUnitMarker __instance,
@@ -64,6 +69,13 @@ internal static class HUDUnitMarkerPatch
         GlobalPosition viewPosition,
         Vector3 cameraForward)
     {
+        if (!HasLiveUnit(__instance))
+        {
+            HiddenRef(__instance) = true; // Also skip the following JammingDistortion call.
+            if (__instance.image != null) __instance.image.enabled = false;
+            return false;
+        }
+
         var mainCamera = APIBus.MainCamera;
         var cockpitHudCamera = APIBus.CockpitHudCamera;
         var markerTransform = GetTransform(__instance);

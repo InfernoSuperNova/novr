@@ -11,9 +11,12 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="Newtonsoft.Json" HintPath="$(NuclearOptionManagedDir)/Newtonsoft.Json.dll" />
     <Reference Include="Mono.Cecil" HintPath="$(NuclearOptionBepInExCoreDir)/Mono.Cecil.dll" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(NuclearOptionManagedDir)/UnityEngine.CoreModule.dll" />
     <Compile Include="../../NOVR/VrUi/Components/PitchLadderGeometry.cs" Link="PitchLadderGeometry.cs" />
+    <Compile Include="../../NOVR/VrUi/Components/BearingArc.cs" Link="BearingArc.cs" />
+    <Compile Include="../../NOVR/VrUi/Components/InstrumentLayout.cs" Link="InstrumentLayout.cs" />
   </ItemGroup>
   <Target Name="CheckGameInstall" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="!Exists('$(NuclearOptionManagedDir)/UnityEngine.CoreModule.dll')" Text="Set NuclearOptionGameDir to the installed game directory." />

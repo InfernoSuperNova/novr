@@ -1,0 +1,457 @@
+{
+  "name": "minimal HMD (No Ladder)",
+  "layout": {
+    "version": 2,
+    "items": [
+      {
+        "custom": true,
+        "mode": 1,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 0,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 0,
+        "visible": true,
+        "air": {
+          "x": -46,
+          "y": -3,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 0,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 0,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": false,
+        "mode": 1,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": false,
+        "mode": 1,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 0,
+        "visible": true,
+        "air": {
+          "x": 56,
+          "y": -16,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 1,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 32,
+          "y": 170,
+          "depth": 3,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 1,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 170,
+          "depth": 3,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 1,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 30,
+          "y": 92,
+          "depth": 3,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": true,
+        "mode": 0,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": -25,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": false,
+        "mode": 1,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": false,
+        "mode": 1,
+        "visible": true,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      },
+      {
+        "custom": false,
+        "mode": 1,
+        "visible": false,
+        "air": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "head": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        },
+        "eyes": {
+          "x": 0,
+          "y": 0,
+          "depth": 0,
+          "opacity": 100,
+          "size": 100,
+          "roll": 0
+        }
+      }
+    ],
+    "motion": {
+      "leave": 24,
+      "back": -1,
+      "milliseconds": 250,
+      "gain": 0
+    }
+  },
+  "settings": {
+    "Target Designator Overshoot": 1.2,
+    "Visor Distance": 4,
+    "Show HMD Pitch Ladder": false,
+    "Visor Pitch Opacity": 0.72,
+    "Visor Pitch Width": 0.6,
+    "Minimap Opacity": 1
+  }
+}

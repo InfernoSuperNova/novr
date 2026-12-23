@@ -11,13 +11,13 @@ internal static class GameplayUIPauseMenuPatch
     private static readonly Color ButtonColor = new(0.18f, 0.23f, 0.26f, 0.96f);
 
     private static GameObject? _recenterButtonRoot;
+    private static GameObject? _editorButton;
     private static Transform? _cachedContainer;
 
     [PatchPostfix(typeof(GameplayUI), "PauseGame")]
     private static void PauseGame_Postfix(GameplayUI __instance)
     {
-        if (!ModConfiguration.Instance.ShowRecenterInPauseMenu.Value) return;
-        if (_recenterButtonRoot != null) return;
+        if (_recenterButtonRoot != null || _editorButton != null) return;
 
         var canvas = __instance.menuCanvas;
         if (canvas == null) return;
@@ -29,18 +29,30 @@ internal static class GameplayUIPauseMenuPatch
             return;
         }
 
-        BuildButton(container);
+        if (ModConfiguration.Instance.ShowRecenterInPauseMenu.Value)
+            _recenterButtonRoot = BuildButton(container, "RECENTER VIEW", OnRecenterClicked);
+        if (APIBus.UsesVrHudProjection && CameraStateManager.cameraMode == CameraMode.cockpit)
+            _editorButton = BuildButton(container, "HUD LAYOUT", () => HudLayoutEditor.Open(canvas));
     }
 
     [PatchPostfix(typeof(GameplayUI), "ResumeGame")]
     private static void ResumeGame_Postfix()
     {
+        HudLayoutEditor.Close(false);
+        if (_editorButton != null) Object.Destroy(_editorButton);
+        _editorButton = null;
         DestroyButton();
     }
 
     private static Transform? LocateContainer(Transform menuCanvasTransform)
     {
         if (_cachedContainer != null && _cachedContainer.gameObject != null) return _cachedContainer;
+
+        var leaderboard = menuCanvasTransform.GetComponentInChildren<NuclearOption.UI.LeaderboardMenu>(true);
+        if (leaderboard != null &&
+            HarmonyLib.AccessTools.Field(leaderboard.GetType(), "primaryActionButton")?.GetValue(leaderboard) is Button primary &&
+            primary != null && primary.transform.IsChildOf(menuCanvasTransform))
+            return _cachedContainer = primary.transform.parent;
 
         // The game's pause menu panel contains a button labeled "Resume Mission"; its parent
         // is the buttons container we want to attach to.
@@ -63,9 +75,9 @@ internal static class GameplayUIPauseMenuPatch
         return null;
     }
 
-    private static void BuildButton(Transform container)
+    private static GameObject BuildButton(Transform container, string label, UnityEngine.Events.UnityAction action)
     {
-        var go = new GameObject("NOVR Recenter View Button");
+        var go = new GameObject("NOVR " + label);
         go.transform.SetParent(container, false);
         LayerHelper.SetLayerRecursive(go.transform, LayerHelper.GetVrUiLayer());
 
@@ -77,7 +89,7 @@ internal static class GameplayUIPauseMenuPatch
 
         var button = go.AddComponent<Button>();
         button.targetGraphic = image;
-        button.onClick.AddListener(OnRecenterClicked);
+        button.onClick.AddListener(action);
         NativeButtonFeedback.Configure(button, ButtonColor);
 
         var textGo = new GameObject("Text");
@@ -90,7 +102,7 @@ internal static class GameplayUIPauseMenuPatch
         textRect.sizeDelta = Vector2.zero;
 
         var text = textGo.AddComponent<Text>();
-        text.text = "RECENTER VIEW";
+        text.text = label;
         text.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
         text.fontSize = 14;
         text.alignment = TextAnchor.MiddleCenter;
@@ -105,7 +117,7 @@ internal static class GameplayUIPauseMenuPatch
 
         go.transform.SetAsLastSibling();
 
-        _recenterButtonRoot = go;
+        return go;
     }
 
     private static void DestroyButton()

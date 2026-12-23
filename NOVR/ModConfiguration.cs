@@ -12,6 +12,7 @@ public class ModConfiguration
     
 
     public readonly ConfigFile Config;
+    internal readonly ConfigEntry<string> InstrumentLayout;
     public readonly ConfigEntry<float> TargetDesignatorOvershoot;
     public readonly ConfigEntry<bool> EnableNativeMenuUi;
     public readonly ConfigEntry<float> NativeMenuScale;
@@ -74,6 +75,8 @@ public class ModConfiguration
         Instance = this;
 
         Config = config;
+        InstrumentLayout = config.Bind("HUD", "Instrument Layout", "", "Saved VR HUD editor layout. Empty restores NOVR defaults.");
+        VrUi.SpecialBehavior.HudLayouts.Load(InstrumentLayout.Value);
         TargetDesignatorOvershoot = config.Bind(
             "General",
             "Target Designator Overshoot",

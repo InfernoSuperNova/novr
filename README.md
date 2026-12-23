@@ -60,6 +60,22 @@ On game startup, the NOVR BepInEx patcher copies required XR support files into 
 
 If the game is already running while installing or rebuilding, Windows may prevent those files from being replaced. Close Nuclear Option before installing, updating, or building the mod.
 
+### HUD layout
+
+Pause in the cockpit and choose **HUD LAYOUT**. The panel stays where you put it as you lean. Drag its title bar to move it or choose **Center** to anchor it in front of your current position. Use **Enabled** to switch the selected instrument on or off. The secondary ladder shares its switch with the HUD settings menu.
+
+Hover over a **Mount type** to see how it follows you. **Aircraft**, **HMD** and **Eyes** each remember their own position, roll, depth, opacity and size. Eyes uses headset tracking when gaze is unavailable. **Hybrid** switches between the aircraft and HMD poses. Use **Editing pose** to choose which one to adjust, then **Live preview** to test the transition.
+
+Horizontal and vertical positions are angles from the mount's forward direction. Drag the instrument handle or use the sliders. Panels face you automatically. Roll is adjustable except on the horizon and pitch ladders, which retain the attitude reference.
+
+Aircraft-specific instruments appear in the picker when fitted. On the Q-4D, **Target camera** positions the shared target and landing video panel. A crossed frame indicates an idle camera. **VTOL nozzle** stays visible by default. Choose **Use aircraft fade** to restore the stock timeout. Wing tilt and sweep use the aircraft fade by default. The helicopter RPM warnings remain independent of the RPM readout switch.
+
+**Primary** and **Secondary** pitch ladders can use any mount. The primary takes priority where the two overlap. Width and height change how much of the ladder is visible. Render scale changes stroke weight and number size while preserving angular spacing. The curved bearing tape has a separate **Bearing span** control for the number of degrees shown.
+
+**Target selector** defaults to Eyes with HMD fallback. Move the selector to change the reference for the diamond, selection dot and lock action together. Its depth setting only affects the rendered diamond. If you switch back to Eyes after starting with no eye mounts, restart OpenXR to register gaze input.
+
+**Global motion** sets the outward HMD threshold, return threshold and transition duration for all hybrid instruments. Turn gain affects the visor and targeting diamond together. **Save layout** stores all three poses, including inactive ones. **Cancel** discards the session.
+
 ### Cockpit rendering
 
 The following BepInEx Performance settings default to on in XR cockpit view.
@@ -102,6 +118,10 @@ The following BepInEx Performance settings default to on in XR cockpit view.
 For troubleshooting, turn on `Frame Profiling` under Diagnostics and look for `[NOVR.Perf]` in the log. It reports frame times and the percentage of frames over the 90 Hz budget every twelve seconds. In D3D11 multipass cockpit view, check the left and right view counts, eye resolution and active pass counts. The direction groups show average frame intervals and the number over budget when looking down, roughly level or up. Use a full cockpit window to exclude menu and loading time.
 
 ### Linux/Proton notes
+
+**Optional offline chat speech**. With a build that includes Piper support, close Nuclear Option and run `bash tools/install-piper.sh` from the repository. For a custom Steam library, pass the game directory as the first argument. The script uses curl and unzip to install Piper and the US English Lessac medium voice in `BepInEx/NOVR-Piper`. No background service is required.
+
+In NOVR, open **Settings → Chat → Test Speech → Play**. Enable **Text To Speech** for incoming messages. Speed and volume use the chat settings. Speech plays through Unity's audio output. To restore the game's speech engine, rename the `NOVR-Piper` directory and restart. Native Windows keeps the game's engine.
 
 The installer tries to set the required `winhttp` override automatically. If BepInEx does not load under Proton, configure the game's Wine prefix manually so `winhttp` uses `native,builtin`.
 

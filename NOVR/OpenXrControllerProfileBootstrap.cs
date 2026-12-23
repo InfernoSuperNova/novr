@@ -76,6 +76,10 @@ internal static class OpenXrControllerProfileBootstrap
             }
         }
 
+        if (VrUi.SpecialBehavior.HudLayouts.Active.WantsGaze())
+            EnsureProfileFeature(features, new ProfileSpec(typeof(HudGazeProfile).AssemblyQualifiedName!,
+                "NOVR Eye Gaze", "XR_EXT_eye_gaze_interaction"));
+
         var dedupedFeatures = features
             .Where(feature => feature != null)
             .GroupBy(feature => feature.GetType())

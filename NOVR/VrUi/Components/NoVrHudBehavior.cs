@@ -12,7 +12,7 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
 {
     private const float Distance = 1000f;
     private const float AircraftAttachedInstrumentDistance = 100f;
-    private readonly List<(Transform Item, Vector3 Offset, bool Dock, Vector3 Scale, Vector3 Pivot)> _items = new();
+    private readonly List<(Instrument Id, Transform Item, Vector3 Offset, bool Dock, Vector3 Scale, Vector3 Pivot)> _items = new();
     private readonly List<(TMP_Text Text, Vector3 Offset, bool Label)> _readouts = new();
     private Vector3 _column;
     private bool _columnDocks;
@@ -23,9 +23,9 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
     private Aircraft? _aircraft;
     private HUDAppManager? _extras;
     private Transform? _core;
-    private bool _docked;
-    private float _progress;
-    internal float DockBlend => Mathf.SmoothStep(0, 1, _progress);
+    private HudTargetScreen? _screen;
+    internal readonly InstrumentPlacement Placement = new();
+    internal float DockBlend => Placement.Blend;
     internal Quaternion DockRotation => Quaternion.Slerp(Quaternion.identity, _visor.rotation, DockBlend);
     // Blend zero is aircraft-attached. Blend one follows the visor.
     // Interpolate inverse depth so stereo disparity changes smoothly.
@@ -50,12 +50,13 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
 
     private void Bind(Aircraft? aircraft, HUDAppManager? extras)
     {
+        _screen?.Remove();
+        _screen = null;
+        Placement.Reset();
         _items.Clear();
         _readouts.Clear();
         _aircraft = aircraft;
         _extras = extras;
-        _docked = false;
-        _progress = 0;
         var parameters = aircraft != null ? aircraft.GetAircraftParameters() : null;
         var prefab = parameters != null ? parameters.physicalHUDExtras : null;
         if (prefab == null && parameters != null && !string.IsNullOrEmpty(parameters.aircraftName))
@@ -72,6 +73,13 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
         {
             var root = extras.transform;
             PhysicalHudAssets.ApplyAircraft(root, layout, _panel);
+            // The drone has no legacy TargetScreen. Supply a canvas equivalent.
+            var display = layout.Find("PhysicalTargetScreen");
+            if (display != null && display.Find("TargetScreen") != null)
+            {
+                _screen = new HudTargetScreen(root, display);
+                Add(_screen.Root, "PhysicalTargetScreen", id: Instrument.TargetScreen);
+            }
             Debug.Log($"[NOVR] Bound stereo instruments to {layout.name} for {root.name}");
             Add(root.Find("GearIndicator/gearIcon"), "PhysicalGearIndicator");
             Add(root.Find("fuelGauge"), "PhysicalFuelGauge", "fuelArc");
@@ -107,11 +115,32 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
             Add(root.Find("GameTimeObject"), "PhysicalGameTime");
             Add(root.Find("OtherTimeObject"), "PhysicalOtherTime");
             Add(root.Find("AoAIndexer"), "PhysicalAoAIndexer");
+
+            // Keep the live legacy controllers and their animated children. Only place the
+            // top-level panel. Different aircraft use different names for the same readout.
+            Add(root.Find("nozzleGauge"), layout.Find("PhysicalSwivelDuctGauge") != null
+                ? "PhysicalSwivelDuctGauge" : "PhysicalNozzleGauge", id: Instrument.Nozzle);
+            Add(root.Find("wingAngleGauge"), "PhysicalWingAngle", id: Instrument.WingTilt);
+            Add(root.Find("swingWingGauge"), "PhysicalSwingWingAngle", id: Instrument.WingSweep);
+            Add(root.Find("reverseThrustGauge"), "PhysicalReverseThrustGauge", id: Instrument.ReverseThrust);
+            Add(root.Find("customAxis1Gauge"), layout.Find("PhysicalPusherPropGauge") != null
+                ? "PhysicalPusherPropGauge" : "PhysicalRepulsorGauge", "throttleArc", Instrument.Auxiliary, "ThrottleArc");
+            Add(root.Find("RPMBackground"), "PhysicalRPMGauge", id: Instrument.RotorRpm, child: "RPMReadoutAnchor");
+            Add(root.Find("RPMWarning"), "PhysicalRPMGauge", child: "RPMWarningAnchor");
+            Add(root.Find("VRSWarning"), "PhysicalRPMGauge", child: "VRSWarningAnchor");
+            // EW1, VTOLTrainer1 and SmallFighter1 ship only the legacy autopilot icon.
+            // They share the same layout as the three prefabs with a physical anchor.
+            var autopilot = root.Find("AutopilotIndicator");
+            if (autopilot != null && layout.Find("PhysicalAutopilotIndicator") == null)
+                _items.Add((Instrument.Autopilot, autopilot, new Vector3(280, 120), false, autopilot.localScale, Vector3.zero));
+            else Add(autopilot, "PhysicalAutopilotIndicator", id: Instrument.Autopilot);
+            Add(root.Find("TurretAutoIndicator"), "PhysicalTurretAutoIndicator", id: Instrument.AutoTurret);
         }
 
         _visorHud.SetDockedReadouts(speed, altitude);
 
-        bool Add(Transform item, string name, string? reference = null)
+        bool Add(Transform? item, string name, string? reference = null,
+            Instrument id = Instrument.Count, string? child = null)
         {
             var physical = layout != null ? layout.Find(name) : null;
             if (item == null || physical == null) return false;
@@ -121,7 +150,24 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
             // the child's local offset so that roll cannot leak into the saved layout.
             var delta = anchor == item ? Vector3.zero : Vector3.Scale(anchor.localPosition, item.localScale);
             var dock = physical.TryGetComponent<PhysicalHUDApp>(out var app) && app.DockToVisorWhenOffBoresight;
-            _items.Add((item, physical.localPosition * 10f, dock, item.localScale, delta));
+            if (id == Instrument.Count) id = name switch
+            {
+                "PhysicalGearIndicator" => Instrument.Gear,
+                "PhysicalFuelGauge" => Instrument.Fuel,
+                "PhysicalThrottleGauge_AB" or "PhysicalThrottleGauge" => Instrument.Throttle,
+                "PhysicalSpeedGauge" => Instrument.Speed,
+                "PhysicalAltitudeGauge" => Instrument.Altitude,
+                "PhysicalClimbrateGauge" => Instrument.Climb,
+                _ => Instrument.Count
+            };
+            var position = physical.localPosition;
+            if (child != null)
+            {
+                var target = physical.Find(child);
+                if (target == null) return false;
+                position += physical.localRotation * Vector3.Scale(physical.localScale, target.localPosition);
+            }
+            _items.Add((id, item, position * 10f, dock, item.localScale, delta));
             return dock;
         }
 
@@ -138,7 +184,9 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
             var pos = physical != null ? physical.localPosition * 10f : fallback;
             item.localScale = Vector3.one * .5f;
             // Legacy panels pivot at top right. Physical labels start at the lower edge.
-            _items.Add((item, pos, physical == null ||
+            var id = child == "weaponPanel" ? Instrument.Weapons :
+                child == "PowerPanel" ? Instrument.Power : Instrument.Flares;
+            _items.Add((id, item, pos, physical == null ||
                 !physical.TryGetComponent<PhysicalHUDApp>(out var app) || app.DockToVisorWhenOffBoresight,
                 item.localScale, new Vector3(-width, -45)));
         }
@@ -158,11 +206,9 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
         if (!ReferenceEquals(aircraft, _aircraft) || !ReferenceEquals(extras, _extras))
             Bind(aircraft, extras);
 
+        _screen?.Refresh(aircraft != null ? aircraft.targetCam : null);
         var angle = Vector3.Angle(Vector3.forward, _visor.forward);
-        var limit = PlayerSettings.hmdDockAngle;
-        if (angle > limit) _docked = true;
-        else if (angle < PlayerSettings.HmdUndockAngle(limit)) _docked = false;
-        _progress = Mathf.MoveTowards(_progress, _docked ? 1 : 0, 4f * Time.deltaTime);
+        Placement.Advance(angle);
         ApplyPose();
     }
 
@@ -189,14 +235,16 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
         var rotation = DockRotation;
         var radius = DockRadius;
         _visorHud.SetReadoutDepth(radius);
+        _visorHud.ApplyLayout(Placement);
         if (_readouts.Count > 0)
         {
             var first = _readouts[0].Text;
             var deployment = first != null ? BootHandlerPatch.InstrumentDeployment(first.transform) : 1f;
-            var ray = Vector3.forward * Distance + _column * deployment;
-            var basis = _columnDocks ? rotation : Quaternion.identity;
-            var facing = basis * Quaternion.FromToRotation(Vector3.forward, ray.normalized);
-            var factor = (_columnDocks ? radius : Distance) / ray.magnitude;
+            var pose = Placement.Get(Instrument.Data, _columnDocks, _column, _visor.rotation);
+            var ray = Vector3.forward * Distance + pose.offset * deployment;
+            var basis = pose.basis;
+            var facing = basis * pose.Facing(ray);
+            var factor = pose.radius / ray.magnitude;
             var start = origin + basis * (ray * factor);
             foreach (var (text, offset, label) in _readouts)
             {
@@ -205,18 +253,27 @@ public class NoVrHudBehavior : UIRenderedCanvasBehavior
                 rect.pivot = new Vector2(1, .5f);
                 text.alignment = TextAlignmentOptions.MidlineRight;
                 // A label already inherits its value's scale.
-                var size = Mathf.Lerp(.55f, 1f, deployment);
+                if (!label) Placement.Opacity(rect, pose.alpha);
+                var size = Mathf.Lerp(.55f, 1f, deployment) * pose.scale;
                 rect.localScale = label ? Vector3.one : Vector3.one * (.5f * factor * size);
                 rect.SetPositionAndRotation(start + facing * (offset * (factor * size)), facing);
             }
         }
-        foreach (var (item, offset, dock, scale, pivot) in _items)
+        foreach (var (id, item, offset, dock, scale, pivot) in _items)
         {
             if (item == null) continue;
             var deployment = BootHandlerPatch.InstrumentDeployment(item);
             var size = Mathf.Lerp(.55f, 1f, deployment);
-            VisorPose.Place(item, origin, dock ? rotation : Quaternion.identity, offset * deployment,
-                dock ? radius : Distance, scale * size, pivot * size);
+            if (id == Instrument.Count)
+            {
+                VisorPose.Place(item, origin, dock ? rotation : Quaternion.identity, offset * deployment,
+                    dock ? radius : Distance, scale * size, pivot * size);
+                continue;
+            }
+            var pose = Placement.Get(id, dock, offset, _visor.rotation);
+            Placement.Opacity(item, pose.alpha);
+            size *= pose.scale;
+            VisorPose.Place(item, origin, pose.basis, pose.offset * deployment, pose.radius, scale * size, pivot * size, pose);
         }
     }
 }

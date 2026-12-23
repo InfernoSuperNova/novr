@@ -73,28 +73,40 @@ public sealed class BearingLadder : MonoBehaviour
         if (!valid) return;
 
         var deployment = BootHandlerPatch.InstrumentDeployment(_tape.transform);
-        VisorPose.Place(_tape.transform, eye.position, _hud.DockRotation, new Vector3(0, 440 * deployment),
-            _hud.DockRadius, Vector3.one * Mathf.Lerp(.55f, 1f, deployment));
-        var yaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+        var pose = _hud.Placement.Get(Instrument.Bearing, true, new Vector3(0, 440), _visor.rotation);
+        _hud.Placement.Opacity(_tape.transform, pose.alpha);
+        var scale = pose.scale * Mathf.Lerp(.55f, 1f, deployment);
+        var offset = pose.offset * deployment;
+        VisorPose.Place(_tape.transform, eye.position, pose.basis, offset,
+            pose.radius, Vector3.one * scale, pose: pose);
+        // Account for the actual displaced center, including bank and vertical offset.
+        var direction = view.transform.rotation * (Quaternion.Inverse(eye.rotation) *
+            (_tape.transform.position - eye.position).normalized);
         var heading = 360 * (_source.uvRect.center.x - .5f);
-        var separation = Mathf.DeltaAngle(heading, yaw);
-        var shift = separation * _hud.DockBlend;
-        _tape.SetBearing(heading + shift);
+        var center = direction.x * direction.x + direction.z * direction.z > 3e-6f
+            ? Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg : heading;
+        var yaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+        var arc = new BearingArc((Vector3.forward * 1000 + offset).magnitude / scale, pose.span, center);
+        _tape.SetArc(arc);
         _tape.color = _nose.color = _gaze.color = _edge.color = _source.color;
         if (_material != null && _material.GetColor("_BaseColor") != _source.color)
             _material.SetColor("_BaseColor", _source.color);
 
-        const float units = BearingTape.Width / 70;
-        var nose = -shift;
-        var gaze = separation - shift;
-        var x = Mathf.Clamp(nose, -32, 32) * units;
-        _gaze.enabled = Mathf.Abs(gaze) <= 34;
-        _gaze.transform.localPosition = new Vector3(gaze * units, -49);
-        _nose.transform.localPosition = new Vector3(x, Mathf.Abs(separation * units) < 36 ? -72 : -49);
-        _edge.enabled = Mathf.Abs(nose) > 32;
-        _edge.transform.localPosition = new Vector3(x + Mathf.Sign(nose) * 32, -49);
-        // The stock triangle points up. Clockwise points to increasing bearings.
-        _edge.transform.localRotation = Quaternion.AngleAxis(-90 * Mathf.Sign(nose), Vector3.forward);
+        var nose = Mathf.DeltaAngle(center, heading) * arc.Units;
+        var gaze = Mathf.DeltaAngle(center, yaw) * arc.Units;
+        const float limit = BearingArc.Width / 2 - 28;
+        var x = Mathf.Clamp(nose, -limit, limit);
+        _gaze.enabled = Mathf.Abs(gaze) <= BearingArc.Width / 2 - 9;
+        PlaceMarker(_gaze, Mathf.Clamp(gaze, -300, 300), -49, 0);
+        PlaceMarker(_nose, x, _gaze.enabled && Mathf.Abs(x - gaze) < 36 ? -72 : -49, 0);
+        _edge.enabled = Mathf.Abs(nose) > limit;
+        PlaceMarker(_edge, x + Mathf.Sign(nose) * 32, -49, -90 * Mathf.Sign(nose));
+
+        void PlaceMarker(Image marker, float along, float y, float roll)
+        {
+            marker.transform.SetLocalPositionAndRotation(arc.Point(along, y),
+                Quaternion.Euler(0, along / arc.Radius * Mathf.Rad2Deg, roll));
+        }
     }
 
     private void OnDestroy()
@@ -121,34 +133,43 @@ public sealed class BearingLadder : MonoBehaviour
 
 public sealed class BearingTape : RawImage
 {
-    internal const float Width = 600;
-    private float _start;
+    internal const float Width = BearingArc.Width;
+    private BearingArc _arc = new(1000, 70, 0);
 
-    internal void SetBearing(float yaw)
+    internal void SetArc(BearingArc arc)
     {
-        var start = HudLayoutMath.BearingTextureStart(yaw);
-        if (Mathf.Approximately(start, _start)) return;
-        _start = start;
+        if (arc.Start == _arc.Start && arc.Radius == _arc.Radius && arc.Span == _arc.Span) return;
+        _arc = arc;
         SetVerticesDirty();
     }
 
     protected override void OnPopulateMesh(VertexHelper mesh)
     {
         mesh.Clear();
-        const float span = 70f / 360;
-        var split = Mathf.Min(1, (1 - _start) / span);
-        Quad(0, split, _start, _start + split * span);
-        if (split < 1) Quad(split, 1, 0, (1 - split) * span);
+        float split = _arc.Split, span = _arc.Span / 360;
+        Strip(0, split, _arc.Start, Mathf.Min(1, _arc.Start + split * span));
+        if (split < 1) Strip(split, 1, 0, (1 - split) * span);
+
+        void Strip(float left, float right, float u, float v)
+        {
+            int count = Mathf.CeilToInt((right - left) * 32);
+            for (int n = 0; n < count; n++)
+            {
+                float a = (float)n / count, b = (float)(n + 1) / count;
+                Quad(Mathf.Lerp(left, right, a), Mathf.Lerp(left, right, b),
+                    Mathf.Lerp(u, v, a), Mathf.Lerp(u, v, b));
+            }
+        }
 
         void Quad(float left, float right, float u, float v)
         {
             var i = mesh.currentVertCount;
             var x = (left - .5f) * Width;
             var y = (right - .5f) * Width;
-            mesh.AddVert(new Vector3(x, -40), color, new Vector2(u, 0));
-            mesh.AddVert(new Vector3(x, 40), color, new Vector2(u, 1));
-            mesh.AddVert(new Vector3(y, 40), color, new Vector2(v, 1));
-            mesh.AddVert(new Vector3(y, -40), color, new Vector2(v, 0));
+            mesh.AddVert(_arc.Point(x, -40), color, new Vector2(u, 0));
+            mesh.AddVert(_arc.Point(x, 40), color, new Vector2(u, 1));
+            mesh.AddVert(_arc.Point(y, 40), color, new Vector2(v, 1));
+            mesh.AddVert(_arc.Point(y, -40), color, new Vector2(v, 0));
             mesh.AddTriangle(i, i+1, i+2);
             mesh.AddTriangle(i, i+2, i+3);
         }

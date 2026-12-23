@@ -14,6 +14,8 @@ internal static class TargetCamStereoFix
     private static readonly AccessTools.FieldRef<TargetCam, Camera> UiCamField =
         AccessTools.FieldRefAccess<TargetCam, Camera>("UICam");
 
+    internal static Camera? DisplayCamera(TargetCam? source) => source != null ? CamField(source) : null;
+
     [HarmonyPostfix]
     private static void Postfix(TargetCam __instance)
     {
