@@ -18,27 +18,6 @@ namespace NOVR.Diagnostics;
 internal sealed partial class HudRenderTest
 {
     private static bool ReplayMode => Environment.GetEnvironmentVariable("NOVR_HUD_TEST_PROFILE") == "mission-replay";
-    internal static readonly bool Spotter = Environment.GetEnvironmentVariable("NOVR_REPLAY_SPOTTER") == "1";
-    internal static bool IfritSpotter => Spotter && Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") == "Multirole1";
-    private static string ReplayAircraft => Spotter ? Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") switch
-    {
-        "SmallFighter1" => "SmallFighter1",
-        "FastBomber1" => "FastBomber1",
-        "Multirole1" => "Multirole1",
-        "FS-12" => "FS-12",
-        _ => "UCAV1"
-    } : "UCAV1";
-
-    // Optional spotter sidecar: fuel fraction at clip start, then throttle at each pose.
-    private float ReplayFuel()
-    {
-        var path = Path.Combine(_output, "controls.bin");
-        if (!Spotter || !File.Exists(path)) return IfritSpotter ? .20f : .30f;
-        using var stream = new BinaryReader(File.OpenRead(path));
-        var fuel = stream.ReadSingle();
-        if (!(fuel >= 0 && fuel <= 1)) throw new InvalidDataException("Invalid replay fuel");
-        return fuel;
-    }
     private bool _replaySound;
     private const int ReplayRate = 90;
     private const int WarmupFrames = 6 * ReplayRate;
@@ -69,11 +48,6 @@ internal sealed partial class HudRenderTest
         // second physics simulation displace the aircraft and its cockpit.
         Physics.simulationMode = SimulationMode.Script;
         driver.Init(aircraft, scene, path);
-        if (Spotter)
-        {
-            yield return RenderSpotter(driver, scene);
-            yield break;
-        }
         var flight = SceneSingleton<FlightHud>.i;
         var mode = SceneSingleton<HUDModeManager>.i;
         var hud = new GameObject("Replay HUD", typeof(Camera)).GetComponent<Camera>();
@@ -194,12 +168,10 @@ internal sealed class ReplayDriver : MonoBehaviour
     private Aircraft _aircraft = null!;
     private Camera _scene = null!;
     internal Camera Hud = null!, Clipped = null!;
-    internal Camera? DetailView;
     internal int Index;
     internal float Throttle => _inputs.throttle;
     internal int Count => _samples.Length;
     private ControlInputs _inputs = null!;
-    private float[]? _throttles;
     private (Rigidbody body, Vector3 pos, Quaternion rotation)[] _bodies = null!;
 
     internal void Init(Aircraft aircraft, Camera scene, string path)
@@ -213,22 +185,6 @@ internal sealed class ReplayDriver : MonoBehaviour
         if (reader.BaseStream.Length % stride != 0 || reader.BaseStream.Length == 0)
             throw new InvalidDataException("Incomplete replay frame");
         _samples = new Sample[reader.BaseStream.Length / stride];
-        var controls = Path.Combine(Path.GetDirectoryName(path)!, "controls.bin");
-        if (HudRenderTest.Spotter && File.Exists(controls))
-        {
-            using var stream = new BinaryReader(File.OpenRead(controls));
-            if (stream.BaseStream.Length != (Count + 1) * sizeof(float))
-                throw new InvalidDataException("Replay controls do not match pose count");
-            stream.ReadSingle();
-            _throttles = new float[Count];
-            for (var i = 0; i < Count; i++)
-            {
-                var throttle = stream.ReadSingle();
-                if (!(throttle >= 0 && throttle <= 1)) throw new InvalidDataException("Invalid replay throttle");
-                _throttles[i] = throttle;
-            }
-            Debug.Log($"[Replay] {Count} throttle samples, fuel={aircraft.GetFuelLevel():F5}");
-        }
         Vector3 V() => new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         Quaternion Q() => new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         for (var i = 0; i < Count; i++)
@@ -249,16 +205,10 @@ internal sealed class ReplayDriver : MonoBehaviour
     private void Place()
     {
         var s = _samples[Index];
-        if (DetailView)
-        {
-            var aim = new Vector3(s.Look.x, s.Look.y, s.Look.z);
-            DetailView!.transform.SetPositionAndRotation(Local(s.Head), Quaternion.LookRotation(aim - s.Head));
-        }
         var p = Local(s.Position);
-        // The Ifrit recording predates throttle telemetry. Approximate a dry pass.
-        _inputs.throttle = _throttles?[Index] ?? (HudRenderTest.IfritSpotter ? .95f : 1f);
+        _inputs.throttle = 1;
         // Seed both velocity histories so the warp from spawn is not an acceleration.
-        if (Index < 2 || (HudRenderTest.Spotter && (s.Position - _samples[Index - 1].Position).sqrMagnitude > 10000f))
+        if (Index < 2)
         {
             _aircraft.velocityPrev = s.Velocity;
             foreach (var pilot in FindObjectsByType<Pilot>(FindObjectsSortMode.None))
@@ -278,16 +228,6 @@ internal sealed class ReplayDriver : MonoBehaviour
     private void LateUpdate()
     {
         var s = _samples[Index];
-        if (HudRenderTest.Spotter)
-        {
-            // External frames store the tripod position, aim point and vertical lens angle.
-            var target = new Vector3(s.Look.x, s.Look.y, s.Look.z);
-            _scene.transform.SetPositionAndRotation(Local(s.Head), Quaternion.LookRotation(target - s.Head));
-            _scene.fieldOfView = s.Look.w;
-            foreach (var camera in _scene.GetUniversalAdditionalCameraData().cameraStack)
-                if (camera) camera.fieldOfView = s.Look.w;
-            return;
-        }
         _scene.transform.SetPositionAndRotation(Local(s.Cockpit) + s.Body * s.Head, s.Body * s.Look);
         _scene.fieldOfView = 68;
         foreach (var c in _scene.GetUniversalAdditionalCameraData().cameraStack) if (c) c.fieldOfView = 68;

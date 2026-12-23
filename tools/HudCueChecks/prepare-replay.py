@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 import numpy as np
-from flight import samples, read_header
+from flight import samples, read_string
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('flight', type=Path)
@@ -11,10 +11,10 @@ parser.add_argument('--entry', type=float, default=76.172626733)
 parser.add_argument('--exit', type=float, default=272.786283218)
 args = parser.parse_args()
 with args.flight.open('rb') as f:
-    header = read_header(f)
-    if header['plane'] != 'UCAV1' or 'Inverno' not in header['mission']:
+    version, game, plane, mission, terrain = [read_string(f) for _ in range(5)]
+    if version != 'NOVRflight1' or plane != 'UCAV1' or 'Inverno' not in mission:
         raise ValueError('Expected the Inverno Q-4D flight')
-    a = np.array(list(samples(f, header['version'])))
+    a = np.array(list(samples(f)))
 t = a[:, 2]
 # Six seconds warmup, five before entry and fifteen after exit, plus filter padding.
 times = args.entry - 11 + np.arange(-90,round((args.exit - args.entry + 26) * 90)+90) / 90

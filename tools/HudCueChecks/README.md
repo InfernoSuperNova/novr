@@ -1955,14 +1955,12 @@ and material switching. Do not infer sustained frame delivery from it.
 
 ## Inverno Q-4D replay
 
-Create an empty `BepInEx/config/novr-record-next` before launching NOVR to record all VR sorties in that game session. The first sample consumes the flag. Losing the local aircraft, a crash that disables it, or switching aircraft closes the file. The next eligible cockpit frame starts a new one. Map and external views pause sampling in the same file. Recreate the flag for another launch. Files are saved in `BepInEx/NOVR-Flights`. The recorder writes poses and timestamps. Version 2 also captures the configured fuel fraction and the initial loadout by slot, then saves remaining fuel fraction and throttle with each cockpit sample. The JSON header uses game asset names and preserves empty slots as null. A null mounts list means the loadout was unavailable. Later inventory changes, actual engine state and audio are outside the recording. The tools still read version 1 files with their original columns. The Q-4D replay below reads the poses and retains its original scripted settings.
+Create an empty `BepInEx/config/novr-record-next` before launching NOVR to record one VR sortie. The first sample consumes the flag. Files are saved in `BepInEx/NOVR-Flights`. The recorder writes poses and timestamps. Audio, control inputs and the state of the mission are not stored.
 
 Use a Release plugin build as above, close the live game and run the following from the repository root. This Linux capture path uses NumPy, Wine, Proton Experimental's DXVK, a private PulseAudio sink, FFmpeg with HEVC NVENC, and an unused loopback TCP port (default 31677).
 
 ```bash
 python3 tools/HudCueChecks/flight.py "$flight"
-python3 tools/HudCueChecks/flight.py "$flight" --metadata
-python3 tools/HudCueChecks/flight.py "$flight" --csv > flight.csv
 bash tools/HudCueChecks/render-replay.sh "$flight" build-output/inverno-render --entry 76.172626733 --exit 272.786283218
 ```
 

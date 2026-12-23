@@ -129,7 +129,7 @@ public class Core : MonoBehaviour
         CameraStateManager.enableMouseLook = false;
     }
 
-    internal static string ResolveAircraftId(Aircraft aircraft)
+    private static string ResolveAircraftId(Aircraft aircraft)
     {
         if (aircraft == null || aircraft.definition == null) return null;
         return Regex.Replace(aircraft.definition.name, "[^a-zA-Z0-9_]", "_");

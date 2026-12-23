@@ -399,3 +399,6 @@ docs/superpowers/
 .deep-diff/
 skills-lock.json
 .kilo/plans/
+
+# Local working notes
+/TODO.md

@@ -104,7 +104,7 @@ internal sealed partial class HudRenderTest
                 player = localPlayer;
                 var matchReplay = ReplayMode || (traceMusic
                     && Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") == "UCAV1");
-                var replayPlane = matchReplay ? Array.Find(Resources.FindObjectsOfTypeAll<AircraftDefinition>(), x => x.name == ReplayAircraft) : null;
+                var replayPlane = matchReplay ? Array.Find(Resources.FindObjectsOfTypeAll<AircraftDefinition>(), x => x.name == "UCAV1") : null;
                 foreach (var candidate in FindObjectsByType<Airbase>(FindObjectsSortMode.InstanceID))
                 {
                     var faction = candidate.CurrentHQ;
@@ -168,7 +168,7 @@ internal sealed partial class HudRenderTest
         var multirole = types?.Find(type => type != null && type.name.IndexOf("Multirole1", StringComparison.OrdinalIgnoreCase) >= 0);
         if (multirole != null && airbase.CanSpawnAircraft(multirole))
             chooser.SetSelectedType(multirole);
-        var requested = ReplayMode ? ReplayAircraft : XrBenchmark || traceMusic ? Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") : null;
+        var requested = ReplayMode ? "UCAV1" : XrBenchmark || traceMusic ? Environment.GetEnvironmentVariable("NOVR_PERF_AIRCRAFT") : null;
         if (!string.IsNullOrEmpty(requested))
         {
             var candidate = CockpitOcclusionTrial.InspectFleet(_output, types, airbase.CanSpawnAircraft, requested!);
@@ -215,7 +215,7 @@ internal sealed partial class HudRenderTest
             var slider = (UnityEngine.UI.Slider)AccessTools.Field(typeof(LoadoutSelector), "fuelLevel").GetValue(selector);
             patch.Patch(AccessTools.Method(typeof(LoadoutSelector), "GenerateLoadoutFromDropdowns"),
                 postfix: new HarmonyMethod(typeof(HudRenderTest), nameof(EmptyReplayLoadout)));
-            slider.value = ReplayFuel();
+            slider.value = .30f;
             AccessTools.Method(typeof(LoadoutSelector), "SaveDefaults").Invoke(selector, null);
         }
         chooser.FlyAircraft();
