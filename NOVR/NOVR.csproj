@@ -15,7 +15,12 @@
         <GameDeployPath>$(NuclearOptionPluginDeployPath)</GameDeployPath>
         <RootNamespace>NOVR</RootNamespace>
         <DefineConstants Condition="'$(NovrPitchTrial)' == 'true'">$(DefineConstants);NOVR_PITCH_TRIAL</DefineConstants>
+        <DefineConstants Condition="'$(NovrDeveloperTools)' == 'true'">$(DefineConstants);NOVR_DEVELOPER_TOOLS</DefineConstants>
     </PropertyGroup>
+    <!-- Replay and render fixtures are opt-in developer tools, not shipped code. -->
+    <ItemGroup Condition="'$(NovrDeveloperTools)' != 'true'">
+        <Compile Remove="Diagnostics/FlightRecorder.cs;Diagnostics/ReplayVideo.cs;Diagnostics/HudRenderTest*.cs;Diagnostics/CloudMaskTrial.cs" />
+    </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="..\NOVR.XR.OpenXR\NOVR.XR.OpenXR.csproj" Private="false"/>
     </ItemGroup>

@@ -77,7 +77,9 @@ internal static class CloudResolutionTrial
             if (CloudReconstruction.Runtime && (!CloudController.Accepts(view) || !CloudReconstruction.TexturesReady ||
                 CloudReconstruction.Failure != null)) return original;
             if (!CloudReconstruction.Fits(desc.width,desc.height)) return original;
+#if NOVR_DEVELOPER_TOOLS
             if (HudRenderTest.OmitRebuild) return .125f;
+#endif
             if (UseStockPair(view)) return original;
             CloudReconstruction.BeginView(view);
             CloudReconstruction.Packed = true;

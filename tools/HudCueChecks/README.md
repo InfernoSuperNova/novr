@@ -6,7 +6,7 @@ Run `bash tools/HudCueChecks/run-suite.sh` for the managed and hook checks, the 
 
 ```bash
 export NUCLEAR_OPTION_GAME_DIR="$HOME/.steam/steam/steamapps/common/Nuclear Option"
-dotnet build NOVR/NOVR.csproj -c Release -m:1 -p:GameDeployPath= -p:SkipGameLayoutStaging=true
+dotnet build NOVR/NOVR.csproj -c Release -m:1 -p:GameDeployPath= -p:SkipGameLayoutStaging=true -p:NovrDeveloperTools=true
 dotnet run --project tools/HudCueChecks -c Release -- \
   "$NUCLEAR_OPTION_GAME_DIR/NuclearOption_Data/Managed/Assembly-CSharp.dll" \
   "$PWD/build-output/plugins/NOVR.dll"
@@ -17,6 +17,8 @@ The executable loads the built plugin for sight projection, docking distance, be
 These commands neither start the game nor deploy the plugin. Passing the checks verifies managed calculations and patch compatibility. Unity still owns prefab activation, CanvasRenderer culling, materials and per-eye compositing.
 
 ## Isolated Unity render fixture
+
+The flight recorder, replay renderer, and render fixtures are excluded from normal player builds. Use `-p:NovrDeveloperTools=true` only for local diagnostics.
 
 After building NOVR, run `bash tools/HudCueChecks/run-unity.sh` on Linux with Wine and either xvfb-run or KWin with Xwayland. The runner takes the game path from the same environment variable. It starts a separate player directory and Wine prefix, with the installed player assets linked into the fixture. It writes logs and captures to a fresh directory and exits nonzero if the fixture or assertions fail. Wine prefix initialization and the Unity window run on a separate virtual display. NOVR does not start XR in this mode.
 

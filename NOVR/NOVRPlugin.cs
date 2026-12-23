@@ -41,7 +41,9 @@ public class NOVRPlugin : BaseUnityPlugin
         WarnIfLegacyUuvrFoldersExist();
         
         new ModConfiguration(Config);
+#if NOVR_DEVELOPER_TOOLS
         if (Diagnostics.HudRenderTest.TryStart()) return;
+#endif
         var harm = Harmony.CreateAndPatchAll(Assembly.GetExecutingAssembly());
         PatchLoader.Apply(harm);
         Core.Create();

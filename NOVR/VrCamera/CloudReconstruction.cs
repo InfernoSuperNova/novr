@@ -412,8 +412,10 @@ internal sealed class CloudReconstruction : IDisposable
                 _patch.Patch(AccessTools.Method(pass,"ExecuteRaymarch"),
                     prefix: new HarmonyMethod(typeof(CloudReconstruction),nameof(Shift)),
                     postfix: new HarmonyMethod(typeof(CloudReconstruction),nameof(Restore)));
+#if NOVR_DEVELOPER_TOOLS
                 if (!Runtime) _patch.Patch(AccessTools.Method(pass,"RecordCompositePass"),
                     postfix: new HarmonyMethod(typeof(HudRenderTest),"RecordCloudCapture"));
+#endif
             }
             _patch.Patch(AccessTools.Method(pass,"ExecuteComposite"),
                 prefix: new HarmonyMethod(typeof(CloudReconstruction),nameof(Composite)));

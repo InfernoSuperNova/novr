@@ -7,7 +7,7 @@ game=${NUCLEAR_OPTION_GAME_DIR:-"$HOME/.steam/steam/steamapps/common/Nuclear Opt
 export NUCLEAR_OPTION_GAME_DIR="$game"
 
 dotnet build "$repo/NOVR/NOVR.csproj" -c Release -m:1 \
-    -p:GameDeployPath= -p:SkipGameLayoutStaging=true
+    -p:GameDeployPath= -p:SkipGameLayoutStaging=true -p:NovrDeveloperTools=true
 
 status=0
 dotnet run --project "$checks" -c Release -- \
