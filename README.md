@@ -119,10 +119,6 @@ For troubleshooting, turn on `Frame Profiling` under Diagnostics and look for `[
 
 ### Linux/Proton notes
 
-**Optional offline chat speech**. With a build that includes Piper support, close Nuclear Option and run `bash tools/install-piper.sh` from the repository. For a custom Steam library, pass the game directory as the first argument. The script uses curl and unzip to install Piper and the US English Lessac medium voice in `BepInEx/NOVR-Piper`. No background service is required.
-
-In NOVR, open **Settings → Chat → Test Speech → Play**. Enable **Text To Speech** for incoming messages. Speed and volume use the chat settings. Speech plays through Unity's audio output. To restore the game's speech engine, rename the `NOVR-Piper` directory and restart. Native Windows keeps the game's engine.
-
 The installer tries to set the required `winhttp` override automatically. If BepInEx does not load under Proton, configure the game's Wine prefix manually so `winhttp` uses `native,builtin`.
 
 See the [BepInEx running under Proton guide](https://docs.bepinex.dev/articles/advanced/proton_wine.html) for the manual setup.

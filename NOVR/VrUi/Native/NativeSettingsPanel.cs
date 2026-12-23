@@ -1,4 +1,3 @@
-using Cysharp.Threading.Tasks;
 using System;
 using System.Collections.Generic;
 using NuclearOption.Effects;
@@ -638,8 +637,6 @@ public class NativeSettingsPanel : MonoBehaviour
         AddToggleRow("Text To Speech", () => PlayerSettings.chatTts, value => SetPlayerBool("ChatTts", value, static assigned => PlayerSettings.chatTts = assigned));
         AddIntRow("TTS Speed", () => PlayerSettings.chatTtsSpeed, value => SetPlayerInt("ChatTtsSpeed", value, static assigned => PlayerSettings.chatTtsSpeed = assigned), -10, 10, 1, value => $"{value}");
         AddIntRow("TTS Volume", () => PlayerSettings.chatTtsVolume, value => SetPlayerInt("ChatTtsVolume", value, static assigned => PlayerSettings.chatTtsVolume = assigned), 0, 100, 5, value => $"{value}%");
-        AddActionRow("Test Speech", "PLAY", () => WindowsTTS.SpeakAsync(PlayerSettings.chatTtsSpeed,
-            PlayerSettings.chatTtsVolume, "Player said: Welcome to Nuclear Option!", false).Forget());
     }
 
     private void AddAudioRow(string label, string channel)
