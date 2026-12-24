@@ -135,6 +135,7 @@ public class VrUiCursor: NOVRBehaviour
     }
     private GameObject? _hovered;
     private global::MapIcon? _hoveredMapIcon;
+    private int _lastMapIconClickFrame = -1;
     private float _lastMapHoverCheck;
     private const float MapHoverInterval = 0.1f;
     private GameObject? _pointerPress;
@@ -1106,22 +1107,32 @@ public class VrUiCursor: NOVRBehaviour
 
     public void ForwardMapClickIfNeeded()
     {
-        if (FindMapUnderCursor(out var closest) == null) return;
-        if (closest != null)
-            closest.ClickIcon(global::MapIcon.ClickSource.Mouse);
+        // Select and left click can share a physical button. Take one icon per press.
+        if (_lastMapIconClickFrame == Time.frameCount) return;
+        if (FindMapUnderCursor(out var pick, out _) == null || pick == null) return;
+
+        _lastMapIconClickFrame = Time.frameCount;
+        pick.ClickIcon(global::MapIcon.ClickSource.Mouse);
+
+        // The press already clicked an icon. Drop the pending pointer click so that
+        // releasing the button cannot click a second icon.
+        if (_pointerPress != null && _pointerPress.GetComponentInParent<global::MapIcon>() != null)
+            _pointerPress = null;
     }
 
     // MapIcon implements IPointerEnterHandler/IPointerExitHandler and drives
     // DynamicMap's tooltip from them, but those never fire reliably for the VR
     // cursor because icon raycastTarget state doesn't track map-view visibility.
-    // Drive DisplayTooltip/HideTooltip directly off the closest-icon lookup used
-    // by clicks (sampled at 10Hz; MapToolTip refreshes itself at 0.2s anyway).
+    // Drive DisplayTooltip/HideTooltip directly off the icon lookup used by clicks
+    // (sampled at 10Hz; MapToolTip refreshes itself at 0.2s anyway). When a click
+    // would take nothing, show the nearest icon so selected units keep their tooltip.
     private void UpdateMapHover()
     {
         if (Time.unscaledTime < _lastMapHoverCheck + MapHoverInterval) return;
         _lastMapHoverCheck = Time.unscaledTime;
 
-        var dynamicMap = FindMapUnderCursor(out var closest);
+        var dynamicMap = FindMapUnderCursor(out var pick, out var nearest);
+        var closest = pick != null ? pick : nearest;
         if (dynamicMap == null)
         {
             ClearMapHover();
@@ -1147,13 +1158,16 @@ public class VrUiCursor: NOVRBehaviour
             dynamicMap.HideTooltip();
     }
 
-    // Returns the active DynamicMap when the cursor is on the maximized map canvas, plus the
-    // nearest visible MapIcon inside the map viewport within MapClickMaxRadius (null when none
-    // is close enough or cursor is outside the viewport). A non-null map with a null icon means
-    // "on the map canvas, over no icon" so UpdateMapHover hides any stale tooltip.
-    private global::DynamicMap? FindMapUnderCursor(out global::MapIcon? closest)
+    // Returns the active DynamicMap when the cursor is on the maximized map canvas, plus two
+    // visible MapIcons inside the map viewport: the one a click should take (see MapIconPicking)
+    // and the nearest one of any kind. Icons count within MapClickMaxRadius, or when the cursor
+    // is on them. Both are null when nothing qualifies or the cursor is outside the viewport. A
+    // non-null map with null icons means "on the map canvas, over no icon" so UpdateMapHover
+    // hides any stale tooltip.
+    private global::DynamicMap? FindMapUnderCursor(out global::MapIcon? pick, out global::MapIcon? nearest)
     {
-        closest = null;
+        pick = null;
+        nearest = null;
         if (_activeCanvas == null || !_hasActiveCanvas) return null;
 
         var dynamicMap = SceneSingleton<global::DynamicMap>.i;
@@ -1193,8 +1207,14 @@ public class VrUiCursor: NOVRBehaviour
         float maxRadiusSqr = maxRadius * maxRadius;
 
         var icons = Object.FindObjectsByType<global::MapIcon>(FindObjectsSortMode.None);
-        global::MapIcon? best = null;
-        float bestSqr = float.MaxValue;
+        var combat = SceneSingleton<global::CombatHUD>.i;
+        var ownAircraft = combat != null ? combat.aircraft : null;
+        bool choosingAirbase = ownAircraft == null || ownAircraft.disabled;
+        bool allowSelected = UnityEngine.Input.GetKey(KeyCode.LeftShift);
+        var filter = SceneSingleton<global::TargetListSelector>.i;
+        int pickRank = MapIconPicking.NotPickable;
+        float pickSqr = float.MaxValue;
+        float nearestSqr = float.MaxValue;
 
         foreach (var icon in icons)
         {
@@ -1215,15 +1235,31 @@ public class VrUiCursor: NOVRBehaviour
             var iconNorm = new Vector2(iconLocal.x / rectSize.x, iconLocal.y / rectSize.y);
             float sqr = (iconNorm - cursorNorm).sqrMagnitude;
 
-            if (sqr < bestSqr)
-            {
-                bestSqr = sqr;
-                best = icon;
-            }
-        }
+            bool underCursor = icon.iconImage != null && RectTransformUtility.RectangleContainsScreenPoint(
+                icon.iconImage.rectTransform, cursorScreenPoint, camera);
+            if (!underCursor && sqr > maxRadiusSqr) continue;
 
-        if (best != null && bestSqr <= maxRadiusSqr)
-            closest = best;
+            if (sqr < nearestSqr)
+            {
+                nearestSqr = sqr;
+                nearest = icon;
+            }
+
+            bool isSelected = false;
+            if (icon is global::UnitMapIcon unitIcon)
+            {
+                var unit = unitIcon.unit;
+                if (unit == null || unit == ownAircraft) continue;
+                if (filter != null && filter.CheckExclusions(unit)) continue;
+                isSelected = dynamicMap.selectedIcons != null && dynamicMap.selectedIcons.Contains(icon);
+            }
+
+            int rank = MapIconPicking.Rank(icon is global::AirbaseMapIcon, isSelected, underCursor, choosingAirbase, allowSelected);
+            if (!MapIconPicking.IsBetter(rank, sqr, pickRank, pickSqr)) continue;
+            pickRank = rank;
+            pickSqr = sqr;
+            pick = icon;
+        }
 
         return dynamicMap;
     }
