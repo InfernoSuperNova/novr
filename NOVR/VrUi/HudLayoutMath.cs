@@ -4,6 +4,22 @@ namespace NOVR.VrUi.HarmonyPatches;
 
 internal static class HudLayoutMath
 {
+    // Both vectors are in XR tracking space. Reject invalid or mismatched samples
+    // (more than 10 degrees off the reported gaze ray).
+    internal static float? FixationDistance(Vector3 delta, Vector3 gazeForward)
+    {
+        var distance = delta.magnitude;
+        if (!(distance >= .1f && distance < float.PositiveInfinity &&
+              Vector3.Dot(delta, gazeForward) >= .984808f * distance)) return null;
+        return Mathf.Min(distance, 1000f);
+    }
+
+    // The visor already includes turn gain. Only use it when gaze tracking drops.
+    internal static (Quaternion, float) EyeMount(Quaternion visor, float configuredDepth,
+        Quaternion head, Quaternion? localGaze, float? fixationDepth) =>
+        localGaze.HasValue ? (head * localGaze.Value, fixationDepth ?? configuredDepth)
+                           : (visor, configuredDepth);
+
     internal static float InstrumentRadius(float aircraftDistance, float visorDistance, float visorBlend)
         => 1 / Mathf.Lerp(1 / aircraftDistance, 1 / visorDistance, visorBlend);
 

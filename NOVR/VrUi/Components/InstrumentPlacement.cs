@@ -42,10 +42,10 @@ internal static class HudLayouts
     internal static bool HeadOnly(Instrument id) => id is Instrument.Map or Instrument.Horizon or Instrument.HeadPitch or Instrument.Selector;
     internal static float AirDepth(Instrument id) => Hybrid[(int)id] || HeadOnly(id) ? 100 : 1000;
 
-    private static bool TryRotation(InputDevice device, out Quaternion rotation)
+    private static bool TryRotation(Eyes? data, out Quaternion rotation)
     {
         if (HudGazeProfile.TryRotation(out rotation)) return true;
-        if (!device.TryGetFeatureValue(CommonUsages.eyesData, out var eyes) ||
+        if (data is not Eyes eyes ||
             !eyes.TryGetLeftEyeRotation(out var left) || !eyes.TryGetRightEyeRotation(out var right) ||
             !(Quaternion.Dot(left, left) > .9f && Quaternion.Dot(right, right) > .9f)) return false;
         rotation = Quaternion.Slerp(left, right, .5f);
@@ -54,26 +54,48 @@ internal static class HudLayouts
 
     private static int _eyeFrame = -1;
     private static Quaternion _gaze;
-    internal static Quaternion WithGaze(Quaternion visor)
+    private static float? _fixationDepth;
+
+    private static float? FixationDepth(InputDevice device, Eyes? data, Quaternion gaze)
+    {
+        if (data is not Eyes eyes || !eyes.TryGetFixationPoint(out var point)) return null;
+        Vector3 origin;
+        if (eyes.TryGetLeftEyePosition(out var left) && eyes.TryGetRightEyePosition(out var right))
+            origin = (left + right) * .5f;
+        else if (!device.TryGetFeatureValue(CommonUsages.centerEyePosition, out origin))
+            return null;
+        return HudLayoutMath.FixationDistance(point - origin, gaze * Vector3.forward);
+    }
+
+    internal static void ApplyGaze(ref Quaternion visor, ref float depth)
     {
         if (_eyeFrame != Time.frameCount)
         {
             _eyeFrame = Time.frameCount;
-            var device = InputDevices.GetDeviceAtXRNode(XRNode.Head);
             GazeAvailable = false;
+            _fixationDepth = null;
+            var device = InputDevices.GetDeviceAtXRNode(XRNode.Head);
             if (device.isValid && device.TryGetFeatureValue(CommonUsages.deviceRotation, out var head) &&
-                TryRotation(device, out var gaze))
+                Quaternion.Dot(head, head) is > .9f and < 1.1f)
             {
-                var local = Quaternion.Inverse(head) * gaze;
-                var direction = local * Vector3.forward;
-                if (direction.z > .3f)
+                // OpenXR can supply direction while Unity Eyes supplies a fixation point.
+                Eyes? data = device.TryGetFeatureValue(CommonUsages.eyesData, out var eyes) ? eyes : null;
+                if (TryRotation(data, out var gaze) && Quaternion.Dot(gaze, gaze) is > .9f and < 1.1f)
                 {
-                    _gaze = Quaternion.FromToRotation(Vector3.forward, direction);
-                    GazeAvailable = true;
+                    var direction = (Quaternion.Inverse(head) * gaze) * Vector3.forward;
+                    if (direction.z > .3f)
+                    {
+                        _gaze = Quaternion.FromToRotation(Vector3.forward, direction);
+                        _fixationDepth = FixationDepth(device, data, gaze);
+                        GazeAvailable = true;
+                    }
                 }
             }
         }
-        return GazeAvailable ? visor * _gaze : visor;
+        var camera = APIBus.CockpitHudCamera;
+        if (camera == null) return;
+        (visor, depth) = HudLayoutMath.EyeMount(visor, depth, camera.transform.rotation,
+            GazeAvailable ? _gaze : null, _fixationDepth);
     }
 }
 
@@ -140,11 +162,11 @@ internal sealed class InstrumentPlacement
         bool? preview = HudLayouts.Preview == id ? HudLayouts.ForceHead : null;
         if (p.custom)
         {
-            if (p.mode == Attachment.Eyes) visor = HudLayouts.WithGaze(visor);
             var moving = p.Moving;
             blend = p.ResolveBlend(Blend, preview);
             if (p.air.depth > 0) air = p.air.depth;
             if (moving.depth > 0) head = moving.depth;
+            if (p.mode == Attachment.Eyes) HudLayouts.ApplyGaze(ref visor, ref head);
             offset.x += Mathf.Lerp(p.air.x, moving.x, blend);
             offset.y += Mathf.Lerp(p.air.y, moving.y, blend);
             scale = Mathf.Lerp(p.air.size, moving.size, blend) * .01f;

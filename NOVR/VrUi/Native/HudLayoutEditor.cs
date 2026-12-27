@@ -38,7 +38,7 @@ internal sealed class HudLayoutEditor : MonoBehaviour
         "Stays fixed to the aircraft when you look around.",
         "Follows your head past the outward threshold and returns near the nose.",
         "Follows your headset at every angle.",
-        "Follows tracked gaze. Uses the headset when gaze is unavailable."
+        "Raw gaze with fixation depth when available. Falls back to HMD."
     };
     private bool _head = true, _motion, _resetPending;
     private Instrument Id => (Instrument)_index;
@@ -369,7 +369,7 @@ internal sealed class HudLayoutEditor : MonoBehaviour
         Angle("Vertical", Next(), anchor.y, e.y, v => e.y = v);
         if (InstrumentLayout.CanRotate(Id))
             Row("Roll", Next(), e.roll, -180, 180, v => e.roll = v, "°");
-        Row("Depth", Next(), e.depth == 0 ? Mathf.RoundToInt(depth) : e.depth, 2, 1000, v => e.depth = v, " m", true);
+        Row(_head && Mode == Attachment.Eyes ? "Fallback depth" : "Depth", Next(), e.depth == 0 ? Mathf.RoundToInt(depth) : e.depth, 2, 1000, v => e.depth = v, " m", true);
         Row("Opacity", Next(), e.opacity, 0, 100, v => e.opacity = v, "%");
         Row(ladder ? "Width" : "Size", Next(), e.size, 25, 250, v => e.size = v, "%");
         if (ladder)

@@ -51,6 +51,21 @@ T Bind<T>(string type, string method) where T : Delegate =>
     plugin.GetType("NOVR.VrUi.HarmonyPatches." + type, throwOnError: true)!
         .GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic)!.CreateDelegate<T>();
 
+var fixation = Bind<Func<Vector3, Vector3, float?>>("HudLayoutMath", "FixationDistance");
+var mount = Bind<Func<Quaternion, float, Quaternion, Quaternion?, float?, (Quaternion, float)>>("HudLayoutMath", "EyeMount");
+var rawHead = new Quaternion(0, .6f, 0, .8f);
+var amplified = new Quaternion(0, .8f, 0, .6f);
+var glance = new Quaternion(0, -.6f, 0, .8f);
+var depthSample = fixation(new Vector3(.6f, 0, .8f), new Vector3(.6f, 0, .8f));
+var tracked = mount(amplified, 4, rawHead, glance, depthSample);
+Require(tracked.Item1 == Quaternion.identity && tracked.Item2 == 1, "raw head plus gaze with convergence");
+Require(mount(amplified, 4, rawHead, glance, null) == (Quaternion.identity, 4f), "direction only");
+Require(mount(amplified, 4, rawHead, null, depthSample) == (amplified, 4f), "tracking loss restores gain and depth");
+foreach (var invalid in new[] { Vector3.zero, Vector3.back, Vector3.right, new Vector3(0, 0, float.NaN),
+                               new Vector3(0, 0, float.PositiveInfinity) })
+    Require(fixation(invalid, Vector3.forward) == null, "invalid fixation rejected");
+Require(fixation(Vector3.forward * 2000, Vector3.forward) == 1000, "far fixation cap");
+
 Require(Mathf.Abs(radius(100, 4, 0) - 100) < .001f, "aircraft-attached depth");
 Require(Mathf.Abs(radius(100, 4, 1) - 4) < .001f, "head-following depth");
 Require(Mathf.Abs(radius(100, 4, .5f) - 2 / (.01f + .25f)) < .001f, "disparity midpoint");

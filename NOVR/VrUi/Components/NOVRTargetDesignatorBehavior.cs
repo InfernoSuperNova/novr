@@ -37,7 +37,7 @@ public class NOVRTargetDesignatorBehavior : UIRenderedCanvasBehavior
         UpdateSelectionDot(_alpha <= 0 ? null : HUDUnitMarkerPatch.FindPointedContact(SceneSingleton<CombatHUD>.i, transform.position));
     }
 
-    // Both the diamond and the input hook sample the same amplified aim for this frame.
+    // Both the diamond and the input hook sample the same HUD mount for this frame.
     internal void AlignToAim(Transform eye)
     {
         var rotation = _pose.Sample(eye.rotation, HudLayouts.TurnGain,
