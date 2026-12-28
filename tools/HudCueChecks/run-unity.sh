@@ -238,7 +238,7 @@ if [[ $NOVR_HUD_TEST_PROFILE == mission-perf && -n ${NOVR_MONADO_JSON:-} ]]; the
     export NOVR_PERF_XR=1
     export NOVR_PERF_STEREO=0
     export NOVR_PROTON_FILES="${NOVR_PROTON_FILES:-$HOME/.steam/steam/steamapps/common/Proton - Experimental/files}"
-    # The preloader overwrites XR binaries. Keep all writable game data private.
+    # Isolate Steam data and exclude every legacy NOVR XR dependency.
     data="$work/player/NuclearOption_Data"
     mkdir -p "$data" "$work/player/BepInEx/patchers" "$work/xr-config/openxr/1"
     for file in "$game/NuclearOption_Data/"*; do
@@ -247,13 +247,27 @@ if [[ $NOVR_HUD_TEST_PROFILE == mission-perf && -n ${NOVR_MONADO_JSON:-} ]]; the
             *) ln -s "$file" "$data/" ;;
         esac
     done
+    mkdir "$work/player/excluded"
+    for legacy in "$data"/Managed/Unity.XR.{Management,OpenXR}.dll "$data"/Plugins/{UnityOpenXR,openxr_loader}.dll "$data"/UnitySubsystems "$data"/StreamingAssets/SteamVR; do
+        if [[ -e $legacy ]]; then mv "$legacy" "$work/player/excluded/"; fi
+    done
+    local_xr="$work/player/BepInEx/plugins/NOVR"
+    stage="$repo/build-output/game/BepInEx/plugins/NOVR"
+    cp "$stage"/{NOVR.XR.Management,NOVR.XR.OpenXR,UnityOpenXR,openxr_loader}.dll "$local_xr/"
+    cp -r "$stage/UnitySubsystems" "$local_xr/"
+    sha256sum "$local_xr"/*.dll > "$work/results/xr-assemblies.txt"
     if [[ ${NOVR_TEST_VULKAN:-0} == 1 && ${NOVR_TEST_PREINIT:-1} == 1 ]]; then
-        test -f "$data/Plugins/UnityOpenXR.dll"
+        # Explicit legacy Vulkan pre-init experiment, isolated player only.
+        cp "$local_xr"/{UnityOpenXR,openxr_loader}.dll "$data/Plugins/"
         sed -i '/^xrsdk-pre-init-library=/d' "$data/boot.config"
         printf '\nxrsdk-pre-init-library=UnityOpenXR\n' >> "$data/boot.config"
     fi
-    cp -rL "$game/BepInEx/patchers/NOVR" "$work/player/BepInEx/patchers/"
-    sha256sum "$data/Managed/Unity.XR.OpenXR.dll" "$work/player/BepInEx/patchers/NOVR/CopyToGame/Data/Managed/Unity.XR.OpenXR.dll" > "$work/results/xr-assemblies.txt"
+    # Capture the private data tree before startup. Don't follow links to the
+    # immutable Steam assets. Hash real files so same-size writes are detected.
+    snapshot_data() {
+        (cd "$data" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum)
+    }
+    snapshot_data > "$work/results/data-before.sha256"
     ln -s "$(realpath "$NOVR_MONADO_JSON")" "$work/xr-config/openxr/1/active_runtime.json"
     # A development manifest can point at a runtime rebuilt in place.
     # Record the binary as well as the requested runtime policy.
@@ -453,6 +467,12 @@ if [[ ${NOVR_TEST_FRAME_PROFILE:-0} == 1 && $code == 0 ]]; then
         echo "Missing cockpit profiling window with both eye views." >&2
         exit 1
     }
+fi
+if [[ $NOVR_PERF_XR == 1 && $code == 0 ]]; then
+    snapshot_data > "$work/results/data-after.sha256"
+    diff -u "$work/results/data-before.sha256" "$work/results/data-after.sha256"
+    grep -Fq '[NOVR] Local XR descriptors 1/1' "$work/results/Player.log"
+    grep -Fq 'plugins/NOVR/UnitySubsystems/UnityOpenXR/UnitySubsystemsManifest.json' "$work/results/Player.log"
 fi
 if [[ -f "$work/results/result.txt" ]]; then
     if [[ ${NOVR_CAPTURE_DXVK:-0} == 1 && $code == 0 && $NOVR_PERF_XR == 1 ]]; then

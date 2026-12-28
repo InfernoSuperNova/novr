@@ -184,7 +184,7 @@ namespace UnityEngine.XR.OpenXR.Features.Interactions
             /// <summary>
             /// A <see cref="HapticControl"/> that represents the <see cref="MetaQuestTouchProControllerProfile.haptic"/> binding.
             /// </summary>
-            [Preserve, InputControl(usage = "Haptic")]
+            [Preserve, InputControl(layout = "Haptic", usage = "Haptic")]
             public HapticControl haptic { get; private set; }
 
             /// <summary>
@@ -226,13 +226,13 @@ namespace UnityEngine.XR.OpenXR.Features.Interactions
             /// <summary>
             /// A <see cref="HapticControl"/> that represents the <see cref="MetaQuestTouchProControllerProfile.hapticTrigger"/> binding.
             /// </summary>
-            [Preserve, InputControl(usage = "HapticTrigger")]
+            [Preserve, InputControl(layout = "Haptic", usage = "HapticTrigger")]
             public HapticControl hapticTrigger { get; private set; }
 
             /// <summary>
             /// A <see cref="HapticControl"/> that represents the <see cref="MetaQuestTouchProControllerProfile.hapticThumb"/> binding.
             /// </summary>
-            [Preserve, InputControl(usage = "HapticThumb")]
+            [Preserve, InputControl(layout = "Haptic", usage = "HapticThumb")]
             public HapticControl hapticThumb { get; private set; }
 
             /// <summary>

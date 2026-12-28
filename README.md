@@ -14,7 +14,7 @@ NOVR is a reworked version of [UUVR](https://github.com/Raicuparta/uuvr) designe
     - On Linux, you may need to make it executable first: `chmod +x NOVR.Installer-Linux`.
 4. If Nuclear Option is not found automatically, choose the game folder manually.
     - The selected folder must contain `NuclearOption_Data/Managed`.
-5. Click **Install**.
+5. Stable is selected by default each time. For testing, download an installer from the [RC release](https://github.com/InfernoSuperNova/novr/releases/tag/0.6.2-rc.2) and check **Include dev builds and release candidates**. This includes published `x.y.z-rc.N` and `x.y.z-dev.N` builds newer than stable. Check the version shown before clicking **Install** or **Repair / Update**. To return to stable, clear the checkbox and choose **Switch to stable**.
 6. Launch Nuclear Option from Steam.
 
 The installer can also update, repair, or uninstall NOVR after it is installed.
@@ -26,9 +26,7 @@ The installer:
 - Finds your Nuclear Option install.
 - Installs BepInEx 5.x if it is missing.
 - Downloads the latest NOVR release zip.
-- Installs NOVR into:
-    - `BepInEx/plugins/NOVR`
-    - `BepInEx/patchers/NOVR`
+- Installs NOVR under `BepInEx/plugins/NOVR`. Stable 0.6.1 also uses `BepInEx/patchers/NOVR`. The self-contained installation instructions below apply from 0.6.2 RC2.
 - Writes the installed NOVR version to `BepInEx/plugins/NOVR/version.txt`.
 - On Linux/Proton, attempts to configure the `winhttp` Wine override needed by BepInEx.
 
@@ -47,18 +45,28 @@ Use this only if the installer does not work for your setup.
 
     ```text
     Nuclear Option/BepInEx/plugins/NOVR/NOVR.dll
-    Nuclear Option/BepInEx/patchers/NOVR/NOVR.Patcher.dll
+    Nuclear Option/BepInEx/plugins/NOVR/NOVR.XR.Management.dll
+    Nuclear Option/BepInEx/plugins/NOVR/NOVR.XR.OpenXR.dll
+    Nuclear Option/BepInEx/plugins/NOVR/UnityOpenXR.dll
+    Nuclear Option/BepInEx/plugins/NOVR/openxr_loader.dll
+    Nuclear Option/BepInEx/plugins/NOVR/UnitySubsystems/UnityOpenXR/UnitySubsystemsManifest.json
     ```
 
 6. Launch Nuclear Option from Steam.
 
-`NOVR.zip` contains `plugins` and `patchers` folders. Extract it into the existing `BepInEx` folder, not directly into the game root.
+### Moving from an older release
 
-### First launch behavior
+Use the matching installer with the game closed. The self-contained ZIP has only a `plugins` folder. Older installers that expect a `patchers` folder will reject it. For an unpublished build, run the matching installer with `--local-zip /path/to/NOVR.zip` to select the file explicitly. Local previews use version `0.0.0`.
 
-On game startup, the NOVR BepInEx patcher copies required XR support files into `NuclearOption_Data`. These files may be overwritten every time the game starts.
+If the installer finds `BepInEx/patchers/NOVR/NOVR.Patcher.dll`, it asks before moving the patcher folder and matching XR files to `BepInEx/NOVR-backups/<id>/`. Cancel to leave the existing install unchanged. The backup mirrors the game directory. Keep the backup until you have checked VR and any other mods sharing those files. Changed files remain in place and are listed for review.
 
-If the game is already running while installing or rebuilding, Windows may prevent those files from being replaced. Close Nuclear Option before installing, updating, or building the mod.
+Manual upgrades also offer cleanup at launch. The old patcher may already have run by then. Restart after accepting. If any file is locked, close the game and retry with the matching installer. Declining the prompt leaves the old patcher active.
+
+### Compatibility and removal
+
+NOVR registers the local OpenXR provider in memory. A clean install needs no NOVR patcher and writes no XR files into `NuclearOption_Data`. The current adapter supports the tested Unity 6000.3.28f1 Windows x64 Mono player, including under Proton. If the player binary changes, the adapter stops before calling any private engine functions. Use a compatible build after game updates.
+
+To remove a clean install, delete `BepInEx/plugins/NOVR` with the game closed. BepInEx configuration, logs, recordings and migration backups are separate.
 
 ### HUD layout
 

@@ -1,85 +1,33 @@
 namespace NOVR.Installer.Services;
 
-public readonly struct ReleaseVersion
+// Published tags use x.y.z, x.y.z-rc.N or x.y.z-dev.N.
+public readonly record struct ReleaseVersion : IComparable<ReleaseVersion>
 {
-    private readonly string _meta;
+    public string Version { get; }
+    private readonly System.Version _core;
+    private readonly int _stage;
+    private readonly int _number;
+    public bool IsPreview => _stage < 2;
+
     public ReleaseVersion(string meta)
     {
-        if (string.IsNullOrWhiteSpace(meta))
-            throw new ArgumentException("Meta data cannot be empty.", nameof(meta));
-        _meta = meta;
-        string[] lines = _meta.Split('\n');
-        if (string.IsNullOrWhiteSpace(lines[0]))
-            throw new ArgumentException("Meta data couldn't find version on first line.", nameof(meta));
-        
-        Version = lines[0].Trim();
-        
-        
-        string[] versionParts = Version.Split('.');
-        if (versionParts.Length != 3)
-            throw new ArgumentException("Meta data version string is malformed.", nameof(meta));
-        
-        try 
-        {
-            Major = int.Parse(versionParts[0]);
-            Minor = int.Parse(versionParts[1]);
-            Patch = int.Parse(versionParts[2]);
-        }
-        catch (FormatException)
-        {
-            throw new ArgumentException("Meta data is not of type numeric major.minor.patch.", nameof(meta));
-        }
-    }
-    
-    public string Version { get; }
-    public int Major { get; }
-    public int Minor { get; }
-    public int Patch { get; }
-    
-    public static bool operator ==(ReleaseVersion lhs, ReleaseVersion rhs)
-    {
-        return 
-            lhs.Major == rhs.Major &&
-            lhs.Minor == rhs.Minor &&
-            lhs.Patch == rhs.Patch;
-    }
-    public static bool operator !=(ReleaseVersion lhs, ReleaseVersion rhs)
-    {
-        return  !(lhs == rhs);
-    }
-    
-    public static bool operator >(ReleaseVersion lhs, ReleaseVersion rhs)
-    {
-        return 
-            lhs.Major > rhs.Major ||
-            (lhs.Major == rhs.Major && lhs.Minor > rhs.Minor) ||
-            (lhs.Major == rhs.Major && lhs.Minor == rhs.Minor && lhs.Patch > rhs.Patch);
+        Version = meta.Split('\n')[0].Trim();
+        var parts = Version.TrimStart('v').Split('-', 2);
+        if (!System.Version.TryParse(parts[0], out var core) || core.Build < 0 || core.Revision >= 0)
+            throw new ArgumentException("Invalid NOVR version.", nameof(meta));
+        _core = core;
+        _stage = 2;
+        if (parts.Length == 1) return;
+        var suffix = parts[1].Split('.');
+        if (suffix.Length != 2 || suffix[0] is not ("rc" or "dev") ||
+            !int.TryParse(suffix[1], out _number) || _number < 0)
+            throw new ArgumentException("Invalid NOVR preview version.", nameof(meta));
+        _stage = suffix[0] == "rc" ? 1 : 0;
     }
 
-    public static bool operator <(ReleaseVersion lhs, ReleaseVersion rhs)
-    {
-        return 
-            lhs.Major < rhs.Major ||
-            (lhs.Major == rhs.Major && lhs.Minor < rhs.Minor) ||
-            (lhs.Major == rhs.Major && lhs.Minor == rhs.Minor && lhs.Patch < rhs.Patch);        
-    }
-    
-    public static bool operator >=(ReleaseVersion lhs, ReleaseVersion rhs)
-    {
-        return !(lhs < rhs);
-    }
-    public static bool operator <=(ReleaseVersion lhs, ReleaseVersion rhs)
-    {
-        return !(lhs > rhs);
-    }
-    
-    public static explicit operator ReleaseVersion(string file)
-    {
-        return new ReleaseVersion(file);
-    }
+    public int CompareTo(ReleaseVersion other) =>
+        (_core, _stage, _number).CompareTo((other._core, other._stage, other._number));
 
-    public override string ToString()
-    {
-        return Version;
-    }
+    public static explicit operator ReleaseVersion(string file) => new(file);
+    public override string ToString() => Version;
 }

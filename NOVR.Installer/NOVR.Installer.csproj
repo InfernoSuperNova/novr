@@ -32,6 +32,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../NOVR/LegacyXrInstall.cs" Link="Services/LegacyXrInstall.cs" />
     <PackageReference Include="Avalonia" Version="11.2.6" />
     <PackageReference Include="Avalonia.Desktop" Version="11.2.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.6" />

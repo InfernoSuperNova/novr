@@ -8,9 +8,6 @@ namespace NOVR.Installer.ViewModels;
 
 public sealed class MainWindowViewModel : INotifyPropertyChanged
 {
-    private sealed record DownloadedNovrRelease(string ZipPath, ReleaseVersion Version, string TempDir);
-
-    
     private readonly GameLocator _gameLocator = new();
     private readonly GitHubReleaseClient _releaseClient = new();
     private readonly FileSystemInstaller _installer = new();
@@ -26,11 +23,27 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private bool _removeBepInExOnFinish;
     private bool _showUninstallFinish;
     private Func<Task<string?>>? _browseForFolderAsync;
-    private Task<DownloadedNovrRelease>? _latestNovrDownloadTask;
-    private object _downloadLock = new();
-    
-    
-    private string _latestReleaseZip = string.Empty;
+    private bool _includeDev;
+    private string? _localZip;
+    private GitHubReleaseClient.Package? _package;
+
+    public bool CanChangeChannel => !IsBusy && _localZip == null && !ShowUninstallFinish;
+    public bool IncludeDev
+    {
+        get => _includeDev;
+        set
+        {
+            if (CanChangeChannel && SetField(ref _includeDev, value))
+                _ = CheckReleaseAsync();
+        }
+    }
+
+    public string RepairText => _localZip != null ? "Install local ZIP" :
+        _package == null ? "Retry release check" :
+        GameInfo?.Version.IsPreview == true && !_package.Version.IsPreview ? $"Switch to stable {_package.Version}" :
+        $"Repair / Update to {_package.Version}";
+
+    public void SetMigrationPrompt(Func<string, Task<bool>> prompt) => _installer.ConfirmMigration = prompt;
 
     public MainWindowViewModel()
     {
@@ -82,6 +95,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             if (SetField(ref _isBusy, value))
             {
+                OnPropertyChanged(nameof(CanChangeChannel));
                 RaiseCommandStates();
             }
         }
@@ -102,6 +116,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             if (SetField(ref _showUninstallFinish, value))
             {
+                OnPropertyChanged(nameof(CanChangeChannel));
                 OnPropertyChanged(nameof(IsInstallMode));
             }
         }
@@ -141,67 +156,33 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public async Task InitializeAsync()
     {
         await ScanAsync();
-        var progress = new Progress<string>(message => Status = message);
-        await EnsureLatestNovrReleaseDownloadedAsync(progress, CancellationToken.None);
-        
-        var currentInstalled = GameInfo?.Version;
-        var latest = _releaseClient.FoundNOVRRelease;
-
-        var installType = InstallType.Install;
-        ((IProgress<string>)progress).Report($"Latest: {latest}");
-        
-        if (GameInfo?.ModState == InstallState.FullyInstalled && currentInstalled >= latest)
+        // Explicit local packages allow testing a migration before publication.
+        // Never pick up a ZIP automatically from the working directory.
+        var args = Environment.GetCommandLineArgs();
+        if (args.Length == 3 && args[1] == "--local-zip")
         {
-            ((IProgress<string>)progress).Report($"NOVR is up to date. {latest}");
-            installType = InstallType.Repair;
+            var path = Path.GetFullPath(args[2]);
+            _localZip = path;
+            OnPropertyChanged(nameof(CanChangeChannel));
+            RefreshMode();
+            Status = "Local preview package (unversioned)";
+            Details = path;
+            return;
         }
-        else if (GameInfo?.ModState == InstallState.FullyInstalled && currentInstalled < latest)
-        {
-            ((IProgress<string>)progress).Report($"Update available. {currentInstalled} -> {latest}");
-            installType = InstallType.Update;
-        }
-        
-        // I don't know why this has to be done like this but it does
-        ((IProgress<string>)new Progress<string>(message => PrimaryActionText = message)).Report(installType.ToString());
+        await CheckReleaseAsync();
     }
 
-    
-    private Task<DownloadedNovrRelease> EnsureLatestNovrReleaseDownloadedAsync(
-        IProgress<string> progress,
-        CancellationToken cancellationToken)
+    private Task CheckReleaseAsync() => RunBusyAsync(async () =>
     {
-        lock (_downloadLock)
-        {
-            _latestNovrDownloadTask ??= DownloadLatestNovrReleaseAsync(progress, cancellationToken);
-            return _latestNovrDownloadTask;
-        }
-    }
-    private async Task<DownloadedNovrRelease> DownloadLatestNovrReleaseAsync(
-        IProgress<string> progress,
-        CancellationToken cancellationToken)
-    {
-        var tempDir = Path.Combine(Path.GetTempPath(), "novr-installer-" + Guid.NewGuid().ToString("N"));
+        _package = null;
+        RefreshMode();
+        Status = IncludeDev ? "Checking stable and dev builds..." : "Checking stable release...";
+        _package = await _releaseClient.ResolveAsync(IncludeDev, CancellationToken.None);
+        Status = $"Selected {(_package.Version.IsPreview ? "dev build" : "stable release")} {_package.Version}";
+        Details = BuildDetails(GameInfo);
+        RefreshMode();
+    });
 
-        try
-        {
-            var zip = await _releaseClient.DownloadLatestNovrReleaseAsync(tempDir, progress, cancellationToken);
-            progress.Report($"Downloaded latest NOVR release: {_releaseClient.FoundNOVRRelease}");
-            return new DownloadedNovrRelease(zip, _releaseClient.FoundNOVRRelease, tempDir);
-        }
-        catch
-        {
-            TryDeleteDirectory(tempDir);
-
-            lock (_downloadLock)
-            {
-                _latestNovrDownloadTask = null;
-            }
-
-            throw;
-        }
-    }
-    
-    
     private Task ScanAsync()
     {
         return RunBusyAsync(() =>
@@ -260,6 +241,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private async Task InstallOrUpdateAsync(InstallType installType)
     {
+        if (_package == null && _localZip == null)
+        {
+            await CheckReleaseAsync();
+            return;
+        }
         var info = ValidateSelectedGame();
         if (info is null)
         {
@@ -280,19 +266,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                     info = _gameLocator.Inspect(info.GameDir);
                 }
 
-                var release = await EnsureLatestNovrReleaseDownloadedAsync(progress, CancellationToken.None);
+                var zip = _localZip ?? await _releaseClient.DownloadNovrAsync(_package!, tempDir, progress, CancellationToken.None);
 
                 await _installer.InstallOrUpdateNovrAsync(
                     info,
-                    release.ZipPath,
-                    release.Version.ToString(),
+                    zip,
+                    _package?.Version.ToString() ?? "0.0.0",
                     progress,
                     CancellationToken.None);
 
                 var protonMessage = await _protonPrefixService.TryConfigureWinHttpOverrideAsync(info, progress, CancellationToken.None);
 
                 GameInfo = _gameLocator.Inspect(info.GameDir);
-                Status = $"{installType} complete.";
+                RefreshMode();
+                Status = $"{installType} complete. NOVR {GameInfo.Version}";
                 Details = BuildDetails(GameInfo) + Environment.NewLine + protonMessage;
             }
             finally
@@ -375,8 +362,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             return;
         }
 
+        OnPropertyChanged(nameof(RepairText));
         IsInstalledMode = GameInfo?.ModState == InstallState.FullyInstalled;
-        PrimaryActionText = GameInfo?.ModState == InstallState.PartiallyInstalled ? "Repair Install" : "Install";
+        PrimaryActionText = _localZip != null ? "Install local ZIP" : _package == null ? "Retry release check" :
+            (GameInfo?.ModState == InstallState.PartiallyInstalled ? "Repair Install " : "Install ") + _package.Version;
         OnPropertyChanged(nameof(IsInstallMode));
         RaiseCommandStates();
     }
@@ -390,7 +379,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
         return $"Game: {info.GameDir}{Environment.NewLine}" +
                $"BepInEx: {(info.HasBepInEx ? "installed" : "not installed")}{Environment.NewLine}" +
-               $"NOVR: {info.ModState}";
+               $"NOVR: {info.ModState} {info.Version}";
     }
 
     private async Task RunBusyAsync(Func<Task> action)
@@ -404,6 +393,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             IsBusy = true;
             await action();
+        }
+        catch (OperationCanceledException ex)
+        {
+            Status = "Cancelled.";
+            Details = ex.Message;
         }
         catch (Exception ex)
         {

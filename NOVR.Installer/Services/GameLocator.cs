@@ -61,9 +61,12 @@ public sealed class GameLocator
         var hasPlugin = Directory.Exists(pluginDir) && Directory.EnumerateFileSystemEntries(pluginDir).Any();
         var hasPatcher = Directory.Exists(patcherDir) && Directory.EnumerateFileSystemEntries(patcherDir).Any();
 
+        var localXr = File.Exists(Path.Combine(pluginDir, "NOVR.dll")) &&
+            FileSystemInstaller.LocalXrFiles.All(file => File.Exists(Path.Combine(pluginDir, file)));
         var state = (hasPlugin, hasPatcher) switch
         {
-            (true, true) => InstallState.FullyInstalled,
+            (true, false) when localXr => InstallState.FullyInstalled,
+            (true, true) when !localXr && File.Exists(Path.Combine(patcherDir, "NOVR.Patcher.dll")) => InstallState.FullyInstalled,
             (false, false) => InstallState.NotInstalled,
             _ => InstallState.PartiallyInstalled
         };

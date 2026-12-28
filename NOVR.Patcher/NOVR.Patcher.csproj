@@ -10,7 +10,8 @@
         <AllowedReferenceRelatedFileExtensions>none</AllowedReferenceRelatedFileExtensions>
         <DebugType>none</DebugType>
         <OutputPath>$(BuildOutputDir)/patchers</OutputPath>
-        <GameDeployPath>$(NuclearOptionPatcherDeployPath)</GameDeployPath>
+        <!-- Legacy build only. Never stage or deploy a preloader. -->
+        <SkipGameLayoutStaging>true</SkipGameLayoutStaging>
         <RootNamespace>NOVRPatcher</RootNamespace>
     </PropertyGroup>
     
@@ -39,16 +40,4 @@
         <PackageReference Include="Mono.Cecil" Version="0.10.4" IncludeAssets="compile" />
     </ItemGroup>
 
-    <Target Name="CopyXrAssembliesToPatcherPayload" BeforeTargets="StageGameLayout">
-        <ItemGroup>
-            <XrAssemblyPayload Include="$(BuildOutputDir)/plugins/Unity.XR.Management.dll" />
-            <XrAssemblyPayload Include="$(BuildOutputDir)/plugins/Unity.XR.OpenXR.dll" />
-        </ItemGroup>
-
-        <MakeDir Directories="$(TargetDir)CopyToGame/Data/Managed" />
-        <Copy
-            SourceFiles="@(XrAssemblyPayload)"
-            DestinationFiles="@(XrAssemblyPayload->'$(TargetDir)CopyToGame/Data/Managed/%(Filename)%(Extension)')"
-            SkipUnchangedFiles="true" />
-    </Target>
 </Project>

@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Text.Json;
 
@@ -10,7 +9,7 @@ public sealed class GitHubReleaseClient
 
     private readonly HttpClient _httpClient;
     
-    public ReleaseVersion FoundNOVRRelease { get; private set; } = (ReleaseVersion)"0.0.0";
+    public sealed record Package(ReleaseVersion Version, string Url);
 
     public GitHubReleaseClient()
     {
@@ -19,22 +18,41 @@ public sealed class GitHubReleaseClient
         _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
     }
 
-    public async Task<string> DownloadLatestNovrReleaseAsync(string tempDir, IProgress<string> progress, CancellationToken cancellationToken)
+    public async Task<Package> ResolveAsync(bool includeDev, CancellationToken cancellationToken)
     {
-        progress.Report("Checking latest NOVR release...");
-        var release = await GetLatestReleaseAsync(InstallerConstants.GitHubOwner, InstallerConstants.GitHubRepo, cancellationToken);
-        FoundNOVRRelease = (ReleaseVersion)release.TagName;
-        var asset = release.Assets.FirstOrDefault(asset =>
-            asset.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
-            !asset.Name.Contains("bepinex", StringComparison.OrdinalIgnoreCase));
-
-        if (asset is null)
-        {
-            throw new InvalidOperationException("Latest NOVR release does not contain a ZIP asset.");
-        }
-
-        return await DownloadAssetAsync(asset, tempDir, progress, release.TagName, cancellationToken);
+        var stable = await GetLatestReleaseAsync(InstallerConstants.GitHubOwner, InstallerConstants.GitHubRepo, cancellationToken);
+        if (!includeDev) return SelectPackage(stable, []);
+        var url = $"https://api.github.com/repos/{InstallerConstants.GitHubOwner}/{InstallerConstants.GitHubRepo}/releases?per_page=100";
+        await using var stream = await _httpClient.GetStreamAsync(url, cancellationToken);
+        var releases = await JsonSerializer.DeserializeAsync<GitHubRelease[]>(stream, JsonOptions, cancellationToken);
+        return SelectPackage(stable, releases ?? []);
     }
+
+    internal static Package SelectPackage(GitHubRelease stable, IEnumerable<GitHubRelease> previews)
+    {
+        var selected = new ReleaseVersion(stable.TagName);
+        if (stable.Draft || stable.Prerelease || selected.IsPreview)
+            throw new InvalidDataException("Expected a stable NOVR release.");
+        var asset = stable.Assets.FirstOrDefault(a => a.Name == "NOVR.zip");
+        foreach (var candidate in previews)
+        {
+            if (candidate.Draft || !candidate.Prerelease) continue;
+            var zip = candidate.Assets.FirstOrDefault(a => a.Name == "NOVR.zip");
+            if (zip == null) continue;
+            ReleaseVersion version;
+            try { version = new ReleaseVersion(candidate.TagName); }
+            catch (ArgumentException) { continue; }
+            if (!version.IsPreview || version.CompareTo(selected) <= 0) continue;
+            selected = version;
+            asset = zip;
+        }
+        if (asset == null) throw new InvalidDataException("Selected release is missing NOVR.zip.");
+        return new Package(selected, asset.BrowserDownloadUrl);
+    }
+
+    public Task<string> DownloadNovrAsync(Package package, string tempDir, IProgress<string> progress,
+        CancellationToken cancellationToken) =>
+        DownloadAssetAsync(new GitHubAsset("NOVR.zip", package.Url), tempDir, progress, package.Version.ToString(), cancellationToken);
 
     public async Task<string> DownloadLatestBepInEx5Async(string tempDir, IProgress<string> progress, CancellationToken cancellationToken)
     {
@@ -82,12 +100,12 @@ public sealed class GitHubReleaseClient
         return destination;
     }
 
-    private sealed record GitHubRelease(
+    internal sealed record GitHubRelease(
         [property: System.Text.Json.Serialization.JsonPropertyName("tag_name")]
         string TagName,
-        GitHubAsset[] Assets);
+        GitHubAsset[] Assets, bool Prerelease = false, bool Draft = false);
 
-    private sealed record GitHubAsset(
+    internal sealed record GitHubAsset(
         string Name,
         [property: System.Text.Json.Serialization.JsonPropertyName("browser_download_url")]
         string BrowserDownloadUrl);

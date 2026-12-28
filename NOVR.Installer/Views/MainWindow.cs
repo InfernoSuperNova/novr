@@ -14,13 +14,37 @@ public sealed class MainWindow : Window
     {
         Title = InstallerConstants.AppName + " Installer";
         Width = 780;
-        Height = 560;
+        Height = 640;
         MinWidth = 680;
         MinHeight = 500;
         DataContext = _viewModel;
         _viewModel.SetFolderBrowser(BrowseForFolderAsync);
-        Content = BuildContent();
+        _viewModel.SetMigrationPrompt(ConfirmMigrationAsync);
+        Content = new ScrollViewer { Content = BuildContent() };
         Opened += async (_, _) => await _viewModel.InitializeAsync();
+    }
+
+    private Task<bool> ConfirmMigrationAsync(string message)
+    {
+        var dialog = new Window
+        {
+            Title = "Migrate NOVR", Width = 560, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        var migrate = new Button { Content = "Back up and migrate" };
+        cancel.Click += (_, _) => dialog.Close(false);
+        migrate.Click += (_, _) => dialog.Close(true);
+        dialog.Content = new StackPanel
+        {
+            Margin = new Avalonia.Thickness(24), Spacing = 18,
+            Children =
+            {
+                new ScrollViewer { MaxHeight = 320, Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { cancel, migrate } }
+            }
+        };
+        return dialog.ShowDialog<bool>(this);
     }
 
     private async Task<string?> BrowseForFolderAsync()
@@ -84,6 +108,12 @@ public sealed class MainWindow : Window
         pathPanel.Children.Add(pathBox);
         pathPanel.Children.Add(browseButton);
         root.Children.Add(pathPanel);
+
+        var channel = new CheckBox { Content = "Include dev builds and release candidates (experimental)" };
+        channel.Bind(CheckBox.IsCheckedProperty, new Avalonia.Data.Binding(nameof(MainWindowViewModel.IncludeDev))
+            { Mode = Avalonia.Data.BindingMode.TwoWay });
+        channel.Bind(IsEnabledProperty, new Avalonia.Data.Binding(nameof(MainWindowViewModel.CanChangeChannel)));
+        root.Children.Add(channel);
 
         var status = new TextBlock
         {
@@ -159,10 +189,10 @@ public sealed class MainWindow : Window
 
         var repair = new Button
         {
-            Content = "Repair / Update",
             MinWidth = 150,
             MinHeight = 42
         };
+        repair.Bind(ContentControl.ContentProperty, new Avalonia.Data.Binding(nameof(MainWindowViewModel.RepairText)));
         repair.Bind(Button.CommandProperty, new Avalonia.Data.Binding(nameof(MainWindowViewModel.RepairUpdateCommand)));
 
         var uninstall = new Button

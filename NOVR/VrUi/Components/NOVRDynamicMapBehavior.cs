@@ -13,6 +13,7 @@ public class NOVRDynamicMapBehavior : MonoBehaviour
     private global::DynamicMap? _map;
     private RectTransform? _minimapRoot;
     private RectTransform? _visorAnchor;
+    private NOVRHMDBehavior? _mount;
     private CanvasGroup? _inheritedGroup;
     private CanvasGroup[] _visorGroups = Array.Empty<CanvasGroup>();
 
@@ -77,6 +78,7 @@ public class NOVRDynamicMapBehavior : MonoBehaviour
                 _inheritedGroup = host.GetComponent<CanvasGroup>();
             }
             _visorAnchor = anchor;
+            _mount = anchor.GetComponentInParent<NOVRHMDBehavior>();
             _visorGroups = anchor.GetComponentsInParent<CanvasGroup>(true);
             _minimapRoot.pivot = anchor.pivot;
             var rect = (RectTransform)transform;
@@ -93,6 +95,9 @@ public class NOVRDynamicMapBehavior : MonoBehaviour
 
         _minimapRoot!.SetPositionAndRotation(anchor.position, anchor.rotation);
         _minimapRoot.localScale = anchor.lossyScale;
+        // Order 450 runs after the HUD resolves its current docking blend at 400.
+        DynamicMapRotationSafePatch.CenterMinimap(_map,
+            _mount != null && _mount.MapFrame == Time.frameCount ? _mount.MapBasis : null);
         var anchorSize = anchor.rect.size;
         if (_minimapRoot.sizeDelta != anchorSize) _minimapRoot.sizeDelta = anchorSize;
         var alpha = anchor.gameObject.activeInHierarchy ? HudLayouts.MapAlpha : 0f;
@@ -118,6 +123,7 @@ public class NOVRDynamicMapBehavior : MonoBehaviour
         if (_minimapRoot != null && transform.parent == _minimapRoot)
             transform.SetParent(_visorAnchor, false);
         _visorAnchor = null;
+        _mount = null;
         _visorGroups = Array.Empty<CanvasGroup>();
     }
 

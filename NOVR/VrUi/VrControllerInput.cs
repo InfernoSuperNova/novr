@@ -413,7 +413,7 @@ namespace NOVR.VrUi
 
             try
             {
-                var openXRSettingsType = System.Type.GetType("UnityEngine.XR.OpenXR.OpenXRSettings, Unity.XR.OpenXR");
+                var openXRSettingsType = System.Type.GetType("UnityEngine.XR.OpenXR.OpenXRSettings, NOVR.XR.OpenXR");
                 if (openXRSettingsType != null)
                 {
                     var instanceProp = openXRSettingsType.GetProperty("Instance", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public);

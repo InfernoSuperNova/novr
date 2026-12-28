@@ -184,7 +184,7 @@ namespace UnityEngine.XR.OpenXR.Features.Interactions
             /// <summary>
             /// A <see cref="HapticControl"/> that represents the <see cref="MetaQuestTouchPlusControllerProfile.haptic"/> binding.
             /// </summary>
-            [Preserve, InputControl(usage = "Haptic")]
+            [Preserve, InputControl(layout = "Haptic", usage = "Haptic")]
             public HapticControl haptic { get; private set; }
 
             /// <summary>

@@ -34,12 +34,23 @@ public class NOVRPlugin : BaseUnityPlugin
     public NOVRPlugin()
     {
         
-        InputTracking.trackingAcquired += TrackingAcquired;
         _instance = this;
         ModFolderPath = Path.GetDirectoryName(Assembly.GetAssembly(typeof(NOVRPlugin)).Location);
 
         WarnIfLegacyUuvrFoldersExist();
+        try
+        {
+            if (!PrepareOpenXr()) return;
+        }
+        catch (Exception e)
+        {
+            Logger.LogError(e);
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NOVR_HUD_RENDER_TEST")))
+                MessageBox.Show(e.Message, "NOVR could not start VR", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         
+        InputTracking.trackingAcquired += TrackingAcquired;
         new ModConfiguration(Config);
 #if NOVR_DEVELOPER_TOOLS
         if (Diagnostics.HudRenderTest.TryStart()) return;
@@ -47,6 +58,25 @@ public class NOVRPlugin : BaseUnityPlugin
         var harm = Harmony.CreateAndPatchAll(Assembly.GetExecutingAssembly());
         PatchLoader.Apply(harm);
         Core.Create();
+    }
+
+    private static bool PrepareOpenXr()
+    {
+#if NOVR_DEVELOPER_TOOLS
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NOVR_HUD_RENDER_TEST")) &&
+            Environment.GetEnvironmentVariable("NOVR_PERF_XR") != "1") return true;
+#endif
+        var old = new LegacyXrInstall(Paths.GameRootPath);
+        if (old.Found && LegacyXrInstall.Supports(Path.Combine(Paths.GameRootPath, "UnityPlayer.dll")) &&
+            MessageBox.Show(old.Prompt + "\n\nIf you continue, restart Nuclear Option afterwards.",
+                "NOVR migration", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+        {
+            var backup = old.MoveToBackup();
+            MessageBox.Show("Restart Nuclear Option to load the self-contained version.\nBackup folder " + backup, "NOVR");
+            return false;
+        }
+        LocalOpenXr.Register(ModFolderPath);
+        return true;
     }
 
     private void TrackingAcquired(XRNodeState obj)

@@ -26,6 +26,16 @@ internal static class HudLayoutMath
     internal static float BearingTextureStart(float heading)
         => new SpecialBehavior.BearingArc(1000, 70, heading).Start;
 
+    internal static Vector3 MapForward(Quaternion sceneView, Quaternion inverseHudView, Quaternion mount) =>
+        (sceneView * inverseHudView) * (mount * Vector3.forward);
+
+    internal static Vector3 HorizontalHeading(Vector3 forward, Vector3 previous)
+    {
+        forward.y = 0;
+        // Heading is undefined when the mount or headset points straight up or down.
+        return forward.sqrMagnitude > .0025f ? forward.normalized : previous;
+    }
+
     internal static Vector3 MapOffset(Vector3 mapPosition, float visibleRotation, float scale)
     {
         var angle = visibleRotation * Mathf.Deg2Rad;

@@ -30,6 +30,7 @@ namespace UnityEngine.XR.OpenXR
                 DiagnosticReport.AddSectionBreak(diagnosticsSectionHandle);
                 LogRendererSettings(diagnosticsSectionHandle);
             }
+            m_renderMode = RenderMode.MultiPass;
             ApplyRenderSettings();
             ApplyPermissionSettings();
         }

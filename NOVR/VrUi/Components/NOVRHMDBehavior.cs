@@ -7,6 +7,8 @@ public class NOVRHMDBehavior : UIRenderedCanvasBehavior
 {
     private NOVRFlightHudBehavior _hud = null!;
     private Transform? _map;
+    internal Quaternion MapBasis { get; private set; }
+    internal int MapFrame { get; private set; } = -1;
     private Transform? _bearing, _horizon, _speed, _altitude;
     private CanvasGroup? _speedGroup, _altitudeGroup;
 
@@ -57,7 +59,13 @@ public class NOVRHMDBehavior : UIRenderedCanvasBehavior
             var pose = placement.Get(id, false, offset, transform.rotation);
             // The detached map samples ancestor groups once. Apply its edit alpha on
             // the independent canvas instead of adding another group after attachment.
-            if (id == Instrument.Map) HudLayouts.MapAlpha = pose.alpha;
+            if (id == Instrument.Map)
+            {
+                HudLayouts.MapAlpha = pose.alpha;
+                // Inherit the mount before panel offsets, inward curvature and cosmetic roll.
+                MapBasis = pose.basis;
+                MapFrame = Time.frameCount;
+            }
             else placement.Opacity(item, pose.alpha);
             if (id != Instrument.Map && !HudLayouts.Active.items[(int)id].custom &&
                 !(HudLayouts.Preview == id && HudLayouts.ForceHead.HasValue)) return;

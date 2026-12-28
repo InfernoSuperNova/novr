@@ -18,20 +18,20 @@ internal static class OpenXrControllerProfileBootstrap
     private static readonly ProfileSpec[] SteamVrControllerProfiles =
     {
         new(
-            "UnityEngine.XR.OpenXR.Features.Interactions.ValveIndexControllerProfile, Unity.XR.OpenXR",
+            "UnityEngine.XR.OpenXR.Features.Interactions.ValveIndexControllerProfile, NOVR.XR.OpenXR",
             "Valve Index Controller Profile"),
         new(
-            "UnityEngine.XR.OpenXR.Features.Interactions.HTCViveControllerProfile, Unity.XR.OpenXR",
+            "UnityEngine.XR.OpenXR.Features.Interactions.HTCViveControllerProfile, NOVR.XR.OpenXR",
             "HTC Vive Controller Profile"),
         new(
-            "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile, Unity.XR.OpenXR",
+            "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile, NOVR.XR.OpenXR",
             "Oculus Touch Controller Profile"),
         new(
-            "UnityEngine.XR.OpenXR.Features.Interactions.MetaQuestTouchPlusControllerProfile, Unity.XR.OpenXR",
+            "UnityEngine.XR.OpenXR.Features.Interactions.MetaQuestTouchPlusControllerProfile, NOVR.XR.OpenXR",
             "Meta Quest Touch Plus Controller Profile",
             "XR_META_touch_controller_plus"),
         new(
-            "UnityEngine.XR.OpenXR.Features.Interactions.MetaQuestTouchProControllerProfile, Unity.XR.OpenXR",
+            "UnityEngine.XR.OpenXR.Features.Interactions.MetaQuestTouchProControllerProfile, NOVR.XR.OpenXR",
             "Meta Quest Touch Pro Controller Profile",
             "XR_FB_touch_controller_pro"),
         // Registered so runtimes with hand tracking (e.g. Virtual Desktop) bind
@@ -40,11 +40,11 @@ internal static class OpenXrControllerProfileBootstrap
         // resulting HandInteraction devices are then disabled by
         // VrControllerInput so bare hands never drive game input.
         new(
-            "UnityEngine.XR.OpenXR.Features.Interactions.HandInteractionProfile, Unity.XR.OpenXR",
+            "UnityEngine.XR.OpenXR.Features.Interactions.HandInteractionProfile, NOVR.XR.OpenXR",
             "Hand Interaction Profile",
             "XR_EXT_hand_interaction"),
         new(
-            "UnityEngine.XR.OpenXR.Features.Interactions.KHRSimpleControllerProfile, Unity.XR.OpenXR",
+            "UnityEngine.XR.OpenXR.Features.Interactions.KHRSimpleControllerProfile, NOVR.XR.OpenXR",
             "Khronos Simple Controller Profile")
     };
 
@@ -114,13 +114,13 @@ internal static class OpenXrControllerProfileBootstrap
     private static Type ResolvePoseControlType()
     {
         var controllerType = Type.GetType(
-            "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile+OculusTouchController, Unity.XR.OpenXR",
+            "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile+OculusTouchController, NOVR.XR.OpenXR",
             throwOnError: false);
         var devicePoseType = controllerType?.GetProperty("devicePose", BindingFlags.Instance | BindingFlags.Public)?.PropertyType;
         if (devicePoseType != null)
             return devicePoseType;
 
-        return Type.GetType("UnityEngine.XR.OpenXR.Input.PoseControl, Unity.XR.OpenXR", throwOnError: false)
+        return Type.GetType("UnityEngine.XR.OpenXR.Input.PoseControl, NOVR.XR.OpenXR", throwOnError: false)
             ?? typeof(UnityEngine.InputSystem.XR.PoseControl);
     }
 

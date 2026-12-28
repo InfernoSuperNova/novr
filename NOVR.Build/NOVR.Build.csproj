@@ -8,7 +8,7 @@
     <EnableDefaultItems>false</EnableDefaultItems>
     <ReleasePackageDistDir>$(MSBuildThisFileDirectory)../dist</ReleasePackageDistDir>
     <ReleasePackagePath>$(ReleasePackageDistDir)/NOVR.zip</ReleasePackagePath>
-    <ReleasePackageSourceDir>$(GameLayoutOutputDir)/BepInEx</ReleasePackageSourceDir>
+    <ReleasePackageSourceDir>$(BuildOutputDir)/package</ReleasePackageSourceDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,10 +19,15 @@
 
   <ItemGroup>
     <ProjectReference Include="../NOVR/NOVR.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="../NOVR.Patcher/NOVR.Patcher.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <Target Name="CreateReleaseZip" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <PackageFiles Include="$(GameLayoutOutputDir)/$(NuclearOptionPluginDeployPath)/**/*" Exclude="$(GameLayoutOutputDir)/$(NuclearOptionPluginDeployPath)/NOVR.McpBridge.dll" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(GameLayoutOutputDir)/$(NuclearOptionPluginDeployPath)/UnityOpenXR.dll')" Text="Local OpenXR payload was not staged" />
+    <RemoveDir Directories="$(ReleasePackageSourceDir)" />
+    <Copy SourceFiles="@(PackageFiles)" DestinationFiles="@(PackageFiles->'$(ReleasePackageSourceDir)/plugins/NOVR/%(RecursiveDir)%(Filename)%(Extension)')" />
     <MakeDir Directories="$(ReleasePackageDistDir)" />
     <Delete Files="$(ReleasePackagePath)" />
     <ZipDirectory SourceDirectory="$(ReleasePackageSourceDir)" DestinationFile="$(ReleasePackagePath)" Overwrite="true" />

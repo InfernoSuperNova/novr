@@ -81,6 +81,22 @@ for (int heading = -360; heading <= 360; heading++)
     Require(start >= 0 && start < 1 && Mathf.Abs(start - bearing(heading + 360)) < .00001f,
         "bearing wrap");
 }
+var mapForward = Bind<Func<Quaternion, Quaternion, Quaternion, Vector3>>("HudLayoutMath", "MapForward");
+var aircraftYaw = new Quaternion(0, .8f, 0, .6f);
+var worldView = aircraftYaw * rawHead;
+foreach (var basis in new[] { Quaternion.identity, rawHead, amplified, rawHead * glance, new Quaternion(0, .28f, 0, .96f) })
+    Require(Vector3.Distance(mapForward(worldView, glance, basis), aircraftYaw * (basis * Vector3.forward)) < .001f,
+        "map inherits resolved mount without double-counting head rotation");
+var horizontal = Bind<Func<Vector3, Vector3, Vector3>>("HudLayoutMath", "HorizontalHeading");
+Require(horizontal(Vector3.up, Vector3.left) == Vector3.left, "vertical map retains last mount heading");
+Require(horizontal(new Vector3(1, 1, 0), Vector3.forward) == Vector3.right, "map ignores pitch");
+foreach (var heading in new[] { -125f, -45f, 0f, 70f, 165f })
+{
+    var radians = heading * Mathf.Deg2Rad;
+    var forward = new Vector3(Mathf.Sin(radians), 0, Mathf.Cos(radians));
+    Require(Vector3.Distance(map(forward * 4000, heading, 1), new Vector3(0, -4000, 0)) < .01f,
+        "map look-ahead follows mount heading");
+}
 Require(Vector3.Distance(map(new Vector3(3, 7, 5), 0, 2), new Vector3(-6, -10, 0)) < .001f,
     "north-up map pan");
 Require(Vector3.Distance(map(new Vector3(3, 7, 5), 90, 2), new Vector3(10, -6, 0)) < .001f,

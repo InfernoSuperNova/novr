@@ -124,19 +124,23 @@ It omits the NOVR patch set and XR presentation.
 
 For a full NOVR run on Linux, use a local Monado Git checkout containing
 `81e02d336`, a working Vulkan driver, Monado build dependencies, Proton Experimental,
-a single GPU and an installed NOVR patcher. The build helper exports a temporary
+a single GPU and a staged NOVR plugin. The build helper exports a temporary
 source tree, configures a stationary simulated headset and a 120 Hz null compositor,
 and prints the local manifest path. It never installs a system runtime.
 
 ```bash
+dotnet build NOVR/NOVR.csproj -c Release -m:1 -p:SkipGameDeploy=true -p:NovrDeveloperTools=true
 manifest=$(PATH=/usr/bin:/bin bash tools/HudCueChecks/build-simulated-xr.sh /path/to/monado)
 NOVR_MONADO_JSON="$manifest" bash tools/HudCueChecks/run-unity.sh mission-perf
 ```
 
 Use the generated manifest only. The XR launcher is specific to the patched
 Monado build and its Vulkan extension list. It creates a fresh
-Proton prefix and private runtime selection. The isolated game uses the installed
-preloader and the local Release plugin with normal XR initialization. Setup
+Proton prefix and private runtime selection. The isolated game excludes legacy NOVR files and uses the staged plugin with
+normal XR initialization. Default D3D11 runs require plugin-local input and
+display discovery and unchanged hashes for every private game data file.
+The explicit Vulkan pre-init experiment still stages native DLLs in the private
+player before recording hashes and does not validate plugin-only startup. Setup
 renders every update so the application can service OpenXR. Both multipass
 eye IDs, distinct 3D eye positions and matching target sizes must be
 observed every sampled frame. Check Player.log for Monado and the two swapchain
@@ -1975,3 +1979,9 @@ The isolated player spawns a Q-4D in Free Flight on Inverno Highlands, freezes i
 Set `NOVR_MUSIC_TRACE=1` before launch (Steam on Linux uses `NOVR_MUSIC_TRACE=1 %command%`). Normal NOVR logs `[NOVR Music]` to Player.log every two seconds of game time. The isolated mission-replay profile writes snapshots to replay.txt once per second and on area transitions. Compare a flight outside a music area with the replay lead-in. Check for foreground sources, a registered dynamic layer, advancing sample positions and nonzero volume. A running source can be faded out by the game. These observations precede final mixer and headset output.
 
 Run `NOVR_MUSIC_TRACE=1 NOVR_PERF_AIRCRAFT=UCAV1 bash tools/HudCueChecks/run-unity.sh mission-perf` for the desktop control. Set `NOVR_MONADO_JSON` to the simulated runtime manifest for the full NOVR case. In trace mode the performance fixture substitutes a 24-second listening window for the benchmark. A private null sink keeps playback running silently. The check requires the three music layers to play with advancing sample positions and a nonzero mix during normal flight. It does not measure headset output.
+
+### Local OpenXR compatibility checks
+
+Run `dotnet run --project tools/XrInstallChecks -- "$NUCLEAR_OPTION_GAME_DIR" dist/NOVR.zip` to check migration on a private copy. The test never moves the live install. Test a manual upgrade separately under Windows for locked files.
+
+`NOVR/LocalOpenXr.cs` targets the matching Unity Windows Mono player. Debug symbols for this build are `UnityPlayer_Win64_player_mono_x64.pdb` with identifier `9C3FDBBB629146A596BA82B9E2DBF7721` from Unity's symbol server. The internal entry points are SubsystemManager::Get, DiscoverAllSubsystems, RebuildScriptingClassMap and GetUnityPluginPath. The two directory pointers belong to GetSubsystemPluginSearchPaths and FindPluginExecutable. Revalidate both pointers, calling conventions and all four entry points for every new player hash. Never update the hash alone. Require the private mission test to verify two active views, unchanged files, controller layout registration and clean shutdown before accepting a new adapter.

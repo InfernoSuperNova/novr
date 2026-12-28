@@ -15,5 +15,13 @@ public sealed record GameInstallInfo(
     public string PluginDir => Path.Combine(BepInExDir, "plugins", InstallerConstants.ModFolderName);
     public string PatcherDir => Path.Combine(BepInExDir, "patchers", InstallerConstants.ModFolderName);
     public string VersionFile => Path.Combine(PluginDir, InstallerConstants.VersionFileName);
-    public ReleaseVersion Version => File.Exists(VersionFile) ? (ReleaseVersion)File.ReadAllText(VersionFile) : (ReleaseVersion)"0.0.0";
+    public ReleaseVersion Version
+    {
+        get
+        {
+            try { if (File.Exists(VersionFile)) return new ReleaseVersion(File.ReadAllText(VersionFile)); }
+            catch (ArgumentException) { /* Unversioned manual install. */ }
+            return new ReleaseVersion("0.0.0");
+        }
+    }
 }

@@ -25,6 +25,14 @@
       SourceFiles="@(GameLayoutDeployFiles)"
       DestinationFiles="@(GameLayoutDeployFiles->'$(GameLayoutOutputDir)/$(GameDeployPath)/%(RecursiveDir)%(Filename)%(Extension)')"
       SkipUnchangedFiles="true" />
+    <PropertyGroup>
+      <LocalXR>$(NovrRepoRoot)/NOVR.Patcher/CopyToGame</LocalXR>
+      <PluginStage>$(GameLayoutOutputDir)/$(GameDeployPath)</PluginStage>
+    </PropertyGroup>
+    <Copy Condition="'$(GameDeployPath)' == '$(NuclearOptionPluginDeployPath)'"
+          SourceFiles="$(LocalXR)/Plugins/x64/UnityOpenXR.dll;$(LocalXR)/Plugins/x64/openxr_loader.dll" DestinationFolder="$(PluginStage)" />
+    <Copy Condition="'$(GameDeployPath)' == '$(NuclearOptionPluginDeployPath)'"
+          SourceFiles="$(LocalXR)/Data/UnitySubsystems/UnityOpenXR/UnitySubsystemsManifest.json" DestinationFolder="$(PluginStage)/UnitySubsystems/UnityOpenXR" />
     <Copy SourceFiles="@(PerformanceFiles)" DestinationFolder="$(GameLayoutOutputDir)/$(GameDeployPath)" />
   </Target>
 

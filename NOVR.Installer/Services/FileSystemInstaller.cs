@@ -5,6 +5,13 @@ namespace NOVR.Installer.Services;
 
 public sealed class FileSystemInstaller
 {
+    internal static readonly string[] LocalXrFiles =
+    {
+        "NOVR.XR.Management.dll", "NOVR.XR.OpenXR.dll", "UnityOpenXR.dll", "openxr_loader.dll",
+        "UnitySubsystems/UnityOpenXR/UnitySubsystemsManifest.json"
+    };
+    public Func<string, Task<bool>>? ConfirmMigration { get; set; }
+
     public async Task InstallBepInExAsync(GameInstallInfo game, string bepInExZip, IProgress<string> progress, CancellationToken cancellationToken)
     {
         progress.Report("Installing BepInEx...");
@@ -21,22 +28,51 @@ public sealed class FileSystemInstaller
         
         try
         {
+            await Task.Run(() => ZipFile.ExtractToDirectory(novrZip, tempExtract), cancellationToken);
+            var pluginsSource = Path.Combine(tempExtract, InstallerConstants.PluginsFolderName, InstallerConstants.ModFolderName);
+            var patchersSource = Path.Combine(tempExtract, InstallerConstants.PatchersFolderName, InstallerConstants.ModFolderName);
+            var local = LocalXrFiles.All(file => File.Exists(Path.Combine(pluginsSource, file)));
+            var legacy = File.Exists(Path.Combine(patchersSource, "NOVR.Patcher.dll"));
+            if (!File.Exists(Path.Combine(pluginsSource, "NOVR.dll")) || local == legacy)
+                throw new InvalidDataException("NOVR ZIP must contain one complete XR installation.");
+
+            LegacyXrInstall? old = null;
+            if (local)
+            {
+                if (!LegacyXrInstall.Supports(Path.Combine(game.GameDir, "UnityPlayer.dll")))
+                    throw new InvalidDataException("This installer does not support the installed Unity version. Your NOVR files have not been changed.");
+                old = new LegacyXrInstall(game.GameDir);
+                if (old.Found && (ConfirmMigration == null || !await ConfirmMigration(old.Prompt)))
+                    throw new OperationCanceledException("Migration cancelled. Your existing NOVR installation is unchanged.");
+            }
             await Task.Run(() =>
             {
-                ZipFile.ExtractToDirectory(novrZip, tempExtract);
-                var pluginsSource = Path.Combine(tempExtract, InstallerConstants.PluginsFolderName, InstallerConstants.ModFolderName);
-                var patchersSource = Path.Combine(tempExtract, InstallerConstants.PatchersFolderName, InstallerConstants.ModFolderName);
-
-                if (!Directory.Exists(pluginsSource) || !Directory.Exists(patchersSource))
+                // Stage the replacement before moving any legacy files. Keep a
+                // rollback copy outside the plugin tree until migration succeeds.
+                var staging = Path.Combine(game.BepInExDir, "novr-stage-" + Guid.NewGuid().ToString("N"));
+                var previous = Path.Combine(staging, "previous");
+                var next = Path.Combine(staging, "next");
+                CopyDirectory(pluginsSource, next);
+                CreateVersionMetaData(next, releaseName);
+                Directory.CreateDirectory(Path.GetDirectoryName(game.PluginDir)!);
+                if (Directory.Exists(game.PluginDir)) Directory.Move(game.PluginDir, previous);
+                try
                 {
-                    throw new InvalidOperationException("NOVR ZIP must contain plugins/NOVR and patchers/NOVR folders.");
+                    Directory.Move(next, game.PluginDir);
+                    if (old?.Found == true) progress.Report("XR backup saved under " + old.MoveToBackup());
+                    if (legacy)
+                    {
+                        TryDeleteDirectory(game.PatcherDir);
+                        CopyDirectory(patchersSource, game.PatcherDir);
+                    }
                 }
-
-                TryDeleteDirectory(game.PluginDir);
-                TryDeleteDirectory(game.PatcherDir);
-                CopyDirectory(tempExtract, game.BepInExDir);
-                CreateVersionMetaData(Path.Combine(game.BepInExDir, InstallerConstants.PluginsFolderName, InstallerConstants.ModFolderName),  releaseName);
-
+                catch
+                {
+                    if (!Directory.Exists(next)) Directory.Move(game.PluginDir, next);
+                    if (Directory.Exists(previous)) Directory.Move(previous, game.PluginDir);
+                    throw;
+                }
+                TryDeleteDirectory(staging);
             }, cancellationToken);
         }
         finally
@@ -66,6 +102,9 @@ public sealed class FileSystemInstaller
         progress.Report("Removing BepInEx...");
         await Task.Run(() =>
         {
+            // Migration backups can contain files shared by other mods.
+            if (Directory.Exists(Path.Combine(game.BepInExDir, "NOVR-backups")))
+                throw new IOException("Move BepInEx/NOVR-backups outside the game before removing BepInEx. Your backups have been preserved.");
             TryDeleteDirectory(game.BepInExDir);
             TryDeleteFile(Path.Combine(game.GameDir, "winhttp.dll"));
             TryDeleteFile(Path.Combine(game.GameDir, "doorstop_config.ini"));

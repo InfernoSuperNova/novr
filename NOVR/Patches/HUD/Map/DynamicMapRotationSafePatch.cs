@@ -20,6 +20,7 @@ internal static class DynamicMapRotationSafePatch
     private static readonly AccessTools.FieldRef<global::DynamicMap, bool> IsJumpingRef =
         AccessTools.FieldRefAccess<global::DynamicMap, bool>("isJumping");
     private static Vector3 _lastHorizontalView = Vector3.forward;
+    private static Vector3 _lastHorizontalMount = Vector3.forward;
     private static GameObject? _cachedMapImageGo;
     private static Image? _cachedMapImage;
 
@@ -41,7 +42,7 @@ internal static class DynamicMapRotationSafePatch
         [HarmonyPostfix]
         private static void Postfix(global::DynamicMap __instance)
         {
-            _lastHorizontalView = Vector3.forward;
+            _lastHorizontalView = _lastHorizontalMount = Vector3.forward;
         }
     }
 
@@ -116,25 +117,44 @@ internal static class DynamicMapRotationSafePatch
         [HarmonyPrefix]
         private static bool Prefix(global::DynamicMap __instance)
         {
-            var combatHud = SceneSingleton<CombatHUD>.i;
-            if (combatHud == null || combatHud.aircraft == null)
-                return false;
-
-            var cameraPosition = SceneSingleton<CameraStateManager>.i.transform.position.ToGlobalPosition().AsVector3() * __instance.mapDisplayFactor;
-            var view = APIBus.MainCamera != null
-                ? APIBus.MainCamera.transform.forward
-                : SceneSingleton<CameraStateManager>.i.transform.forward;
-            view.y = 0;
-            // Yaw is undefined directly overhead. Hold the last reliable compass heading.
-            if (view.sqrMagnitude > .0025f) _lastHorizontalView = view.normalized;
-            var viewYaw = Mathf.Atan2(_lastHorizontalView.x, _lastHorizontalView.z) * Mathf.Rad2Deg;
-            var focus = cameraPosition + _lastHorizontalView * (__instance.mapDisplayFactor * 4000f);
-            __instance.mapImage.transform.localRotation = Quaternion.AngleAxis(viewYaw, Vector3.forward);
-            __instance.mapImage.transform.localPosition = MapOffsetToLocalPosition(__instance, focus);
-            __instance.viewIndicator.transform.localPosition = new Vector3(cameraPosition.x, cameraPosition.z, 0);
-            __instance.viewIndicator.transform.localRotation = Quaternion.AngleAxis(-viewYaw, Vector3.forward);
+            // The detached VR map centers after layout. Keep the existing timing elsewhere.
+            if (APIBus.UsesVrHudProjection && !global::DynamicMap.mapMaximized &&
+                CameraStateManager.cameraMode == CameraMode.cockpit &&
+                __instance.TryGetComponent<NOVRDynamicMapBehavior>(out var behavior) &&
+                behavior.isActiveAndEnabled && GetMinimapAnchor(__instance) is { } anchor &&
+                behavior.FollowsAnchor(anchor)) return false;
+            CenterMinimap(__instance, null);
             return false;
         }
+    }
+
+    internal static void CenterMinimap(global::DynamicMap map, Quaternion? mount)
+    {
+        var combatHud = SceneSingleton<CombatHUD>.i;
+        if (combatHud == null || combatHud.aircraft == null || map.mapImage == null || map.viewIndicator == null)
+            return;
+
+        var camera = SceneSingleton<CameraStateManager>.i;
+        var position = camera.transform.position.ToGlobalPosition().AsVector3() * map.mapDisplayFactor;
+        var view = APIBus.MainCamera != null ? APIBus.MainCamera.transform : camera.transform;
+        var forward = view.forward;
+        if (mount.HasValue && APIBus.MainCamera != null && APIBus.CockpitHudCamera != null)
+        {
+            // The HUD camera is aircraft-relative. Convert its mount into scene space.
+            forward = HudLayoutMath.MapForward(view.rotation,
+                Quaternion.Inverse(APIBus.CockpitHudCamera.transform.rotation), mount.Value);
+        }
+
+        _lastHorizontalMount = HudLayoutMath.HorizontalHeading(forward, _lastHorizontalMount);
+        _lastHorizontalView = HudLayoutMath.HorizontalHeading(view.forward, _lastHorizontalView);
+        var yaw = Mathf.Atan2(_lastHorizontalMount.x, _lastHorizontalMount.z) * Mathf.Rad2Deg;
+        var viewYaw = Mathf.Atan2(_lastHorizontalView.x, _lastHorizontalView.z) * Mathf.Rad2Deg;
+        var focus = position + _lastHorizontalMount * (map.mapDisplayFactor * 4000f);
+        map.mapImage.transform.localRotation = Quaternion.AngleAxis(yaw, Vector3.forward);
+        map.mapImage.transform.localPosition = MapOffsetToLocalPosition(map, focus);
+        // The view cone still points where the player looks, even on an aircraft-fixed map.
+        map.viewIndicator.transform.localPosition = new Vector3(position.x, position.z, 0);
+        map.viewIndicator.transform.localRotation = Quaternion.AngleAxis(-viewYaw, Vector3.forward);
     }
 
     [HarmonyPatch(typeof(global::DynamicMap), "JumptoTarget")]

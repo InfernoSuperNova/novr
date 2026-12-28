@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SkipNuclearOptionReferences>true</SkipNuclearOptionReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../NOVR/LegacyXrInstall.cs;../../NOVR.Installer/InstallerConstants.cs;../../NOVR.Installer/Models/*.cs;../../NOVR.Installer/Services/FileSystemInstaller.cs;../../NOVR.Installer/Services/GameLocator.cs;../../NOVR.Installer/Services/ReleaseVersion.cs;../../NOVR.Installer/Services/GitHubReleaseClient.cs" />
+  </ItemGroup>
+</Project>

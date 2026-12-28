@@ -30,7 +30,7 @@ namespace UnityEngine.XR.OpenXR
         /// Stereo rendering mode.
         /// </summary>
         [SerializeField]
-        RenderMode m_renderMode = RenderMode.SinglePassInstanced;
+        RenderMode m_renderMode = RenderMode.MultiPass;
 
         /// <summary>
         /// Runtime Stereo rendering mode.
